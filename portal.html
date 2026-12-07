@@ -1635,6 +1635,7 @@ function bootPortal() {
   if (s.portalType === 'college-counseling') { buildColleges(); buildEssays(); buildECPlan(); }
   buildSessions();
   buildResources();
+  mergeLibraryResources();
   buildAnnouncements();
   showNewItemsNotification();
   // Start background notification listener so student gets notified on other tabs
@@ -12604,6 +12605,27 @@ function buildECPlan() {
 
 /* ── RESOURCES ── */
 let _resFilter = 'all', _resQuery = '';
+async function mergeLibraryResources() {
+  try {
+    const subs = (currentStudent.subjects || []).map(x => String(x || '').toLowerCase());
+    if (!subs.length || currentStudent._tutorView) return;
+    const r = await fetch('/materials/library/manifest.json');
+    if (!r.ok) return;
+    const man = await r.json();
+    const add = [];
+    (man.courses || []).forEach(c => {
+      const hit = subs.some(sub => (c.match || []).some(m => sub.includes(m)) && !(c.exclude || []).some(x => sub.includes(x)));
+      if (!hit) return;
+      (c.units || []).forEach(u => {
+        add.push({id: 'lib-' + c.slug + '-' + u.n + '-o', icon: '📊', iconBg: '#eff6ff', title: 'Unit ' + u.n + ' Overview: ' + u.title, type: 'slide-deck', date: c.name, url: u.overview, description: 'Unit overview slides', isNew: false});
+        add.push({id: 'lib-' + c.slug + '-' + u.n + '-p', icon: '📋', iconBg: '#fef9ee', title: 'Unit ' + u.n + ' Practice: ' + u.title, type: 'worksheet', date: c.name, url: u.practice, description: 'Practice set with answer key', isNew: false});
+      });
+    });
+    if (!add.length) return;
+    currentStudent.resources = (currentStudent.resources || []).concat(add);
+    buildResources();
+  } catch (e) { /* library is optional */ }
+}
 function setResFilter(f) { _resFilter = f; buildResources(); }
 function setResQuery(q) { _resQuery = q; buildResources(true); }
 function buildResources(keepFocus) {
