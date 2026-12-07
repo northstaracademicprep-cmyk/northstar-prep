@@ -1848,6 +1848,61 @@ function _dashSpark() {
   return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="margin-top:.35rem"><polyline fill="none" stroke="${col}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${pts.map(p=>p.map(n=>n.toFixed(1)).join(',')).join(' ')}"/><circle cx="${pts[pts.length-1][0].toFixed(1)}" cy="${pts[pts.length-1][1].toFixed(1)}" r="3" fill="${col}"/></svg>
     <div class="stat-change ${trend>=0?'up':'red'}" style="margin-top:.2rem">${trend>=0?'▲':'▼'} ${Math.abs(trend)} pts over last ${g.length} graded</div>`;
 }
+// ── Student session rating (1-5 stars + optional note). Students only:
+//    tutor view is skipped, and nothing is emailed to parents. Saved through
+//    /api/session-rating; 3 stars or below emails the admin right away.
+async function hydrateSessionRating() {
+  const s = currentStudent;
+  if (!s || !s.studentId || s._tutorView) return;
+  const grid = document.getElementById('dashGrid'); if (!grid) return;
+  const old = document.getElementById('dashRating'); if (old) old.remove();
+  let pending = null;
+  try {
+    const r = await fetch('/api/session-rating', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ action:'pending', studentId: s.studentId }) });
+    pending = (await r.json()).session;
+  } catch (e) { return; }
+  if (!pending) return;
+  const d = new Date(pending.session_date + 'T12:00:00');
+  const when = d.toLocaleDateString([], {weekday:'long', month:'short', day:'numeric'});
+  const withT = pending.tutor_name ? ' with ' + escapeHtmlPortal(pending.tutor_name.split(' ')[0]) : '';
+  const card = document.createElement('div');
+  card.id = 'dashRating';
+  card.className = 'card dash-grid-full';
+  card.style.cssText = 'border-color:#f3d98b;background:linear-gradient(135deg,#fffbeb,#fff)';
+  card.innerHTML = `<div class="card-body">
+    <div style="font-size:.7rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#92400e">How was your last session?</div>
+    <div style="font-weight:800;color:#0f2044;margin:.15rem 0 .6rem">${when}${withT}${pending.topic ? ' · ' + escapeHtmlPortal(pending.topic) : ''}</div>
+    <div id="rateStars" style="display:flex;gap:.25rem;font-size:2rem;line-height:1;cursor:pointer;user-select:none">
+      ${[1,2,3,4,5].map(n => `<span data-n="${n}" style="color:#cbd5e1">★</span>`).join('')}
+    </div>
+    <textarea id="rateNote" rows="2" maxlength="1000" placeholder="Anything we should know? (optional)" style="width:100%;margin-top:.7rem;padding:.6rem .75rem;border:1px solid #e2e8f0;border-radius:9px;font:inherit;font-size:.85rem;resize:vertical"></textarea>
+    <div style="display:flex;align-items:center;gap:.7rem;margin-top:.6rem">
+      <button id="rateBtn" disabled style="background:#0f2044;color:#fff;border:none;font-weight:700;font-size:.8rem;padding:.55rem 1.1rem;border-radius:9px;cursor:pointer;opacity:.5">Submit</button>
+      <span id="rateMsg" style="font-size:.78rem;color:#64748b"></span>
+    </div></div>`;
+  grid.prepend(card);
+  let chosen = 0;
+  const stars = card.querySelectorAll('#rateStars span');
+  const paint = n => stars.forEach(el => el.style.color = Number(el.dataset.n) <= n ? '#f59e0b' : '#cbd5e1');
+  stars.forEach(el => {
+    el.addEventListener('mouseenter', () => paint(Number(el.dataset.n)));
+    el.addEventListener('click', () => { chosen = Number(el.dataset.n); paint(chosen); const b = card.querySelector('#rateBtn'); b.disabled = false; b.style.opacity = 1; });
+  });
+  card.querySelector('#rateStars').addEventListener('mouseleave', () => paint(chosen));
+  card.querySelector('#rateBtn').addEventListener('click', async () => {
+    if (!chosen) return;
+    const btn = card.querySelector('#rateBtn'), msg = card.querySelector('#rateMsg');
+    btn.disabled = true; btn.style.opacity = .5; msg.textContent = 'Sending...';
+    try {
+      const r = await fetch('/api/session-rating', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ action:'submit', studentId: s.studentId, sessionId: pending.id, rating: chosen, comment: card.querySelector('#rateNote').value }) });
+      const j = await r.json();
+      if (!r.ok || !j.ok) throw new Error(j.error || 'failed');
+      card.querySelector('.card-body').innerHTML = '<div style="font-weight:800;color:#0f2044">Thanks for the feedback!</div><div style="font-size:.8rem;color:#64748b;margin-top:.2rem">It goes straight to the Northstar team.</div>';
+      setTimeout(hydrateSessionRating, 1200);
+    } catch (e) { msg.textContent = 'Could not send. Try again.'; btn.disabled = false; btn.style.opacity = 1; }
+  });
+}
+
 async function hydrateDashNext() {
   const s = currentStudent; if (!s || !s.studentId) return;
   try {
@@ -1973,6 +2028,7 @@ function buildDashAP() {
   }
   document.getElementById('dashGrid').innerHTML = dashHTML;
   hydrateDashNext();
+  hydrateSessionRating();
 }
 
 function buildDashCC() {
