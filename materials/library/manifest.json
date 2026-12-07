@@ -1,0 +1,106 @@
+{
+ "courses": [
+  {
+   "slug": "ap-calc-ab",
+   "name": "AP Calculus AB",
+   "match": [
+    "calculus ab",
+    "calc ab",
+    "caclulus ab",
+    "calculus",
+    "calc"
+   ],
+   "exclude": [
+    "bc",
+    "pre"
+   ],
+   "units": [
+    {
+     "n": 1,
+     "title": "Limits and Continuity",
+     "overview": "/materials/library/ap-calc-ab/unit1-overview.pdf",
+     "practice": "/materials/library/ap-calc-ab/unit1-practice.pdf"
+    },
+    {
+     "n": 2,
+     "title": "Differentiation: Definition and Fundamental Properties",
+     "overview": "/materials/library/ap-calc-ab/unit2-overview.pdf",
+     "practice": "/materials/library/ap-calc-ab/unit2-practice.pdf"
+    },
+    {
+     "n": 3,
+     "title": "Differentiation: Composite, Implicit, and Inverse Functions",
+     "overview": "/materials/library/ap-calc-ab/unit3-overview.pdf",
+     "practice": "/materials/library/ap-calc-ab/unit3-practice.pdf"
+    },
+    {
+     "n": 4,
+     "title": "Contextual Applications of Differentiation",
+     "overview": "/materials/library/ap-calc-ab/unit4-overview.pdf",
+     "practice": "/materials/library/ap-calc-ab/unit4-practice.pdf"
+    },
+    {
+     "n": 5,
+     "title": "Analytical Applications of Differentiation",
+     "overview": "/materials/library/ap-calc-ab/unit5-overview.pdf",
+     "practice": "/materials/library/ap-calc-ab/unit5-practice.pdf"
+    },
+    {
+     "n": 6,
+     "title": "Integration and Accumulation of Change",
+     "overview": "/materials/library/ap-calc-ab/unit6-overview.pdf",
+     "practice": "/materials/library/ap-calc-ab/unit6-practice.pdf"
+    },
+    {
+     "n": 7,
+     "title": "Differential Equations",
+     "overview": "/materials/library/ap-calc-ab/unit7-overview.pdf",
+     "practice": "/materials/library/ap-calc-ab/unit7-practice.pdf"
+    },
+    {
+     "n": 8,
+     "title": "Applications of Integration",
+     "overview": "/materials/library/ap-calc-ab/unit8-overview.pdf",
+     "practice": "/materials/library/ap-calc-ab/unit8-practice.pdf"
+    }
+   ]
+  },
+  {
+   "slug": "ap-precalc",
+   "name": "AP Precalculus",
+   "match": [
+    "precalc",
+    "pre-calc",
+    "pre calc",
+    "precalculus"
+   ],
+   "exclude": [],
+   "units": [
+    {
+     "n": 1,
+     "title": "Polynomial and Rational Functions",
+     "overview": "/materials/library/ap-precalc/unit1-overview.pdf",
+     "practice": "/materials/library/ap-precalc/unit1-practice.pdf"
+    },
+    {
+     "n": 2,
+     "title": "Exponential and Logarithmic Functions",
+     "overview": "/materials/library/ap-precalc/unit2-overview.pdf",
+     "practice": "/materials/library/ap-precalc/unit2-practice.pdf"
+    },
+    {
+     "n": 3,
+     "title": "Trigonometric and Polar Functions",
+     "overview": "/materials/library/ap-precalc/unit3-overview.pdf",
+     "practice": "/materials/library/ap-precalc/unit3-practice.pdf"
+    },
+    {
+     "n": 4,
+     "title": "Functions Involving Parameters, Vectors, and Matrices",
+     "overview": "/materials/library/ap-precalc/unit4-overview.pdf",
+     "practice": "/materials/library/ap-precalc/unit4-practice.pdf"
+    }
+   ]
+  }
+ ]
+}
