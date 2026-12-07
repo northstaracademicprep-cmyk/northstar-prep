@@ -1859,7 +1859,7 @@ async function hydrateSessionRating() {
   const old = document.getElementById('dashRating'); if (old) old.remove();
   let pending = null;
   try {
-    const r = await fetch('/api/session-rating', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ action:'pending', studentId: s.studentId }) });
+    const r = await fetch('/api/onboarding?r=session-rating', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ action:'pending', studentId: s.studentId }) });
     pending = (await r.json()).session;
   } catch (e) { return; }
   if (!pending) return;
@@ -1895,7 +1895,7 @@ async function hydrateSessionRating() {
     const btn = card.querySelector('#rateBtn'), msg = card.querySelector('#rateMsg');
     btn.disabled = true; btn.style.opacity = .5; msg.textContent = 'Sending...';
     try {
-      const r = await fetch('/api/session-rating', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ action:'submit', studentId: s.studentId, sessionId: pending.id, rating: chosen, comment: card.querySelector('#rateNote').value }) });
+      const r = await fetch('/api/onboarding?r=session-rating', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ action:'submit', studentId: s.studentId, sessionId: pending.id, rating: chosen, comment: card.querySelector('#rateNote').value }) });
       const j = await r.json();
       if (!r.ok || !j.ok) throw new Error(j.error || 'failed');
       card.querySelector('.card-body').innerHTML = '<div style="font-weight:800;color:#0f2044">Thanks for the feedback!</div><div style="font-size:.8rem;color:#64748b;margin-top:.2rem">It goes straight to the Northstar team.</div>';

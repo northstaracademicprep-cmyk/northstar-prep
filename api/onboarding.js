@@ -29,6 +29,7 @@ const TUTOR_ROUTES = {
   'tutor-apply': () => import('./_h-tutor-apply.js'),
   'tutor-app': () => import('./_h-tutor-app.js'),
   'tutor-admin': () => import('./_h-tutor-admin.js'),
+  'session-rating': () => import('./_h-session-rating.js'),
 };
 
 export default async function handler(req, res) {
