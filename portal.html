@@ -1569,15 +1569,50 @@ async function handleLogin(e) {
     sessionStorage.setItem('portalCode', code);
     sessionStorage.setItem('portalRole', 'student');
     bootPortal();
+  } else if (await tryStaffLogin(code)) {
+    return;
   } else {
     errEl.style.display = 'block';
     document.getElementById('codeInput').select();
   }
 }
 
+/* Staff keys (CSM or manager) sign in on this same login. Checked last so student and tutor logins are untouched. */
+async function tryStaffLogin(code) {
+  if (!/^[A-Z0-9-]{6,40}$/.test(code)) return false;
+  try {
+    const r = await fetch('/api/onboarding?r=tutor-admin', { method:'POST', headers:{'Content-Type':'application/json','x-admin-code':code}, body: JSON.stringify({action:'login'}) });
+    const j = await r.json().catch(()=>({}));
+    if (!r.ok || j.role !== 'manager') return false;
+    sessionStorage.setItem('portalCode', code);
+    sessionStorage.setItem('portalRole', 'staff');
+    sessionStorage.setItem('portalStaffRole', j.staff_role || 'manager');
+    await bootStaffPortal(j.staff_role || 'manager', j.name);
+    return true;
+  } catch (e) { return false; }
+}
+async function bootStaffPortal(staffRole, name) {
+  window.TA_ROLE = 'manager';
+  window.TA_CODE = sessionStorage.getItem('portalCode') || '';
+  document.getElementById('loginScreen').style.display = 'none';
+  const shell = document.getElementById('adminShell');
+  shell.style.display = 'block';
+  // Staff see only their own sections. Everything else in the admin sidebar is hidden.
+  const keep = staffRole === 'csm' ? ['csm-today','csm-students','mgr-tutors','tutor-pipeline','match-students','status-board'] : ['mgr-tutors','tutor-pipeline','match-students','status-board'];
+  shell.querySelectorAll('.adm-nav-item, .adm-nav-label').forEach(n => {
+    const show = n.classList.contains('staff-nav') && (n.classList.contains('adm-nav-label') ? staffRole === 'csm' : keep.includes(n.dataset.id));
+    n.style.display = show ? '' : 'none';
+  });
+  const sub = shell.querySelector('.adm-sidebar-sub'); if (sub) sub.textContent = name || '';
+  const ttl = shell.querySelector('.adm-sidebar-title'); if (ttl) ttl.textContent = staffRole === 'csm' ? 'Customer Success' : 'Team Portal';
+  showAdminSection(staffRole === 'csm' ? 'csm-today' : 'tutor-pipeline');
+}
+
 function logout() {
   sessionStorage.removeItem('portalCode');
   sessionStorage.removeItem('portalRole');
+  sessionStorage.removeItem('portalStaffRole');
+  window.TA_CODE = '';
   currentStudent = null;
   currentTutor   = null;
   document.getElementById('appShell').style.display   = 'none';
@@ -1600,6 +1635,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   if (!saved) return;
 
   if (role === 'admin') { await bootAdminPortal(); return; }
+  if (role === 'staff') { await bootStaffPortal(sessionStorage.getItem('portalStaffRole') || 'manager', ''); return; }
   if (role === 'tutor') {
     const { data: tutorData } = await db.from('tutors').select('*').eq('code', saved).maybeSingle();
     if (tutorData) { currentTutor = tutorData; await bootTutorPortal(); return; }
@@ -14486,6 +14522,10 @@ let currentAdmin = true; // just a flag — admin has no DB record
 async function bootAdminPortal() {
   document.getElementById('loginScreen').style.display = 'none';
   document.getElementById('adminShell').style.display  = 'block';
+  // Undo any staff-mode sidebar trimming from an earlier sign-in on this page.
+  document.querySelectorAll('#adminShell .adm-nav-item, #adminShell .adm-nav-label').forEach(n => { n.style.display = n.classList.contains('staff-nav') ? 'none' : ''; });
+  const _as = document.querySelector('#adminShell .adm-sidebar-sub'); if (_as) _as.textContent = 'NAP-ADMIN';
+  const _at = document.querySelector('#adminShell .adm-sidebar-title'); if (_at) _at.textContent = 'Admin Portal';
   // Load pending enrollment badge in background
   db.from('enrollment_requests').select('id').eq('status','pending').then(({data})=>{
     const badge = document.getElementById('admEnrBadge');
@@ -14504,7 +14544,7 @@ function showAdminSection(id) {
   if (id !== 'adm-messages' && _activeMsgCtx) _unsubscribeMessages();
   document.querySelectorAll('.adm-nav-item').forEach(n => n.classList.toggle('active', n.dataset.id === id));
   document.getElementById('admTopbarTitle').textContent =
-    {approvals:'Pending Approvals', enrollments:'Enrollment Requests', students:'My Students', tutors:'My Tutors', billing:'Hours & Billing', 'tutor-mgmt':'Tutor Management', 'tutor-pipeline':'Tutor Hiring', 'match-students':'Match Students', 'status-board':'Student Status', 'staff-access':'Staff Access', review:'Review Queue', 'seed-bank':'Seed Bank', 'weekly-reports':'Weekly Reports', 'adm-messages':'Messages', calendar:'Calendar', 'office-hours':'Office Hours'}[id] || id;
+    {'csm-today':'Today', 'csm-students':'Student Files', 'mgr-tutors':'Tutors', approvals:'Pending Approvals', enrollments:'Enrollment Requests', students:'My Students', tutors:'My Tutors', billing:'Hours & Billing', 'tutor-mgmt':'Tutor Management', 'tutor-pipeline':'Tutor Hiring', 'match-students':'Match Students', 'status-board':'Student Status', 'staff-access':'Staff Access', review:'Review Queue', 'seed-bank':'Seed Bank', 'weekly-reports':'Weekly Reports', 'adm-messages':'Messages', calendar:'Calendar', 'office-hours':'Office Hours'}[id] || id;
   // Full-bleed layout for messages, restore padding for other sections
   const admContent = document.querySelector('.adm-content');
   if (admContent) admContent.style.padding = id === 'adm-messages' ? '0' : '';
@@ -14517,6 +14557,9 @@ function showAdminSection(id) {
   else if (id === 'tutors')       buildAdminTutors();
   else if (id === 'billing')      buildAdminBilling();
   else if (id === 'tutor-mgmt')   buildAdminTutorMgmt();
+  else if (id === 'csm-today')    buildCsmToday();
+  else if (id === 'csm-students') buildCsmStudents();
+  else if (id === 'mgr-tutors')   buildMgrTutors();
   else if (id === 'tutor-pipeline') buildAdminTutorPipeline();
   else if (id === 'match-students') buildAdminMatchStudents();
   else if (id === 'status-board') buildAdminStatusBoard();
@@ -16609,6 +16652,13 @@ async function loadAdminConvo(studentId, studentName) {
         <div class="adm-sidebar-sub">NAP-ADMIN</div>
       </div>
       <nav class="adm-nav">
+        <div class="adm-nav-label staff-nav" style="display:none">Customer Success</div>
+        <div class="adm-nav-item staff-nav" style="display:none" data-id="csm-today" onclick="showAdminSection('csm-today')"><span class="adm-nav-icon">📌</span> Today</div>
+        <div class="adm-nav-item staff-nav" style="display:none" data-id="csm-students" onclick="showAdminSection('csm-students')"><span class="adm-nav-icon">🎓</span> Student Files</div>
+        <div class="adm-nav-item staff-nav" style="display:none" data-id="mgr-tutors" onclick="showAdminSection('mgr-tutors')"><span class="adm-nav-icon">👨‍🏫</span> Tutors</div>
+        <div class="adm-nav-item staff-nav" style="display:none" data-id="tutor-pipeline" onclick="showAdminSection('tutor-pipeline')"><span class="adm-nav-icon">🧭</span> Tutor Hiring</div>
+        <div class="adm-nav-item staff-nav" style="display:none" data-id="match-students" onclick="showAdminSection('match-students')"><span class="adm-nav-icon">🤝</span> Match Students</div>
+        <div class="adm-nav-item staff-nav" style="display:none" data-id="status-board" onclick="showAdminSection('status-board')"><span class="adm-nav-icon">✅</span> Student Status</div>
         <div class="adm-nav-label">Actions</div>
         <div class="adm-nav-item active" data-id="approvals" onclick="showAdminSection('approvals')"><span class="adm-nav-icon">⏳</span> Pending Approvals</div>
         <div class="adm-nav-item" data-id="enrollments" onclick="showAdminSection('enrollments')"><span class="adm-nav-icon">📋</span> Enrollment Requests <span id="admEnrBadge" style="display:none;margin-left:auto;background:#ef4444;color:#fff;font-size:.62rem;font-weight:800;padding:.1rem .45rem;border-radius:99px"></span></div>
