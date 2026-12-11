@@ -154,8 +154,9 @@ async function buildAdminStaffAccess() {
   const body = document.getElementById('admBody');
   let j;
   try { j = await tutorAdminApi({action:'staff_list'}); } catch (e) { body.innerHTML = `<div class="adm-error">${_tpEsc(e.message)}</div>`; return; }
-  body.innerHTML = `<div class="adm-section-header">Manager logins for ${location.origin}/manage (hiring, matching, students and tutors only; no pay, billing or sessions)</div>
+  body.innerHTML = `<div class="adm-section-header">Staff keys. They sign in on the normal portal login. CSM keys get the checklist workspace plus hiring and matching. Neither sees pay or billing.</div>
     <div style="display:flex;gap:.5rem;margin-bottom:1rem"><input id="staffName" placeholder="Name (e.g. Maya, VA)" style="padding:.5rem .8rem;border:1.5px solid #e5e7eb;border-radius:8px;font-size:.82rem;width:240px">
+      <select id="staffRole" style="padding:.5rem;border:1.5px solid #e5e7eb;border-radius:8px;font-size:.82rem"><option value="csm">CSM (checklist, check-ins, hiring)</option><option value="manager">Manager (hiring and matching)</option></select>
       <button onclick="staffAdd()" style="background:#0f2044;color:#fff;border:none;border-radius:8px;padding:.5rem 1.1rem;font-size:.8rem;font-weight:700;cursor:pointer">Create access key</button></div>
     <div class="adm-list">${j.staff.map(s=>`<div class="adm-card"><div class="adm-card-top"><div class="adm-card-info"><div class="adm-card-name">${_tpEsc(s.name)} <span style="font-size:.7rem;color:${s.active?'#065f46':'#991b1b'}">${s.active?'active':'disabled'}</span></div>
       <div class="adm-card-meta">Key: <b>${_tpEsc(s.code)}</b> · last login ${s.last_login?new Date(s.last_login).toLocaleString():'never'}</div></div>
@@ -163,7 +164,7 @@ async function buildAdminStaffAccess() {
 }
 async function staffAdd() {
   const name = document.getElementById('staffName').value;
-  try { const j = await tutorAdminApi({action:'staff_add', name}); alert('Access key: ' + j.code + '\nThey log in at ' + location.origin + '/manage'); buildAdminStaffAccess(); } catch (e) { alert(e.message); }
+  try { const j = await tutorAdminApi({action:'staff_add', name, role: document.getElementById('staffRole').value}); alert('Access key: ' + j.code + '\nThey log in with it on the normal portal login at ' + location.origin); buildAdminStaffAccess(); } catch (e) { alert(e.message); }
 }
 async function staffToggle(id, active) { try { await tutorAdminApi({action:'staff_set_active', id, active}); buildAdminStaffAccess(); } catch (e) { alert(e.message); } }
 
@@ -207,4 +208,121 @@ async function buildMgrTutors() {
       <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.4rem">${(t.ap_scores||[]).map(a=>`<span class="adm-stat-chip" style="background:#ecfdf5;color:#065f46">${_tpEsc(a.course)} · <b>${a.score}</b></span>`).join('')}</div>
       ${_mgrField('Can teach',t.subjects_can_teach)}${_mgrField('Available',(t.availability_schedule||[]).length?(t.availability_schedule).map(s=>s.day.slice(0,3)+' '+s.from+'-'+s.to).join(' · '):(t.availability_days||[]))}
       ${_mgrField('Students',t.students)}</div>`).join('')}</div>`;
+}
+
+
+/* ── CSM workspace: today list, student file, check-in surveys ── */
+const _csmBtn = 'background:#0f2044;color:#fff;border:none;border-radius:7px;font-size:.76rem;font-weight:700;padding:.4rem .9rem;cursor:pointer';
+const _csmGhost = 'background:#f1f5f9;border:1px solid #e2e8f0;border-radius:7px;font-size:.74rem;padding:.3rem .7rem;cursor:pointer';
+const _csmTypeLabel = {onboarding:'Onboarding', family:'Family check-in', milestone:'Milestone', renewal:'Renewal'};
+const _csmTypeColor = {onboarding:'#1d4ed8', family:'#065f46', milestone:'#7c3aed', renewal:'#b45309'};
+function _csmSurvey(prefix) {
+  return `<div style="margin-top:.6rem;padding:.7rem;background:#f8fafc;border:1px solid #e5e7eb;border-radius:8px">
+    <div style="font-size:.78rem;font-weight:700;margin-bottom:.3rem">Did it all go well?</div>
+    <label style="margin-right:1rem;font-size:.8rem"><input type="radio" name="${prefix}-ok" value="1"> Yes</label><label style="font-size:.8rem"><input type="radio" name="${prefix}-ok" value="0"> No</label>
+    <div style="font-size:.78rem;font-weight:700;margin:.5rem 0 .3rem">How confident are you? (1 low, 5 high)</div>
+    ${[1,2,3,4,5].map(n=>`<label style="margin-right:.8rem;font-size:.8rem"><input type="radio" name="${prefix}-cf" value="${n}"> ${n}</label>`).join('')}
+    <textarea id="${prefix}-notes" rows="3" placeholder="What was said, any concerns, next action" style="display:block;width:100%;box-sizing:border-box;margin-top:.5rem;padding:.5rem;border:1.5px solid #e5e7eb;border-radius:8px;font-family:inherit;font-size:.8rem"></textarea></div>`;
+}
+function _csmRead(prefix) {
+  const ok = document.querySelector(`input[name="${prefix}-ok"]:checked`), cf = document.querySelector(`input[name="${prefix}-cf"]:checked`);
+  return { ok: ok ? ok.value === '1' : undefined, confidence: cf ? Number(cf.value) : undefined, notes: document.getElementById(prefix + '-notes')?.value || '' };
+}
+async function buildCsmToday() {
+  const body = document.getElementById('admBody');
+  let j;
+  try { j = await tutorAdminApi({action:'csm_today'}); } catch (e) { body.innerHTML = `<div class="adm-error">${_tpEsc(e.message)}</div>`; return; }
+  const items = j.due.map(d => `<div class="adm-card" style="cursor:pointer" onclick="csmOpen('${d.student_id}')"><div class="adm-card-top"><div class="adm-card-info">
+      <div class="adm-card-name">${_tpEsc(d.name)} <span style="font-size:.68rem;font-weight:700;color:${_csmTypeColor[d.type]};margin-left:.4rem">${_csmTypeLabel[d.type]}</span></div>
+      <div class="adm-card-meta">${_tpEsc(d.label)}${d.left>1?` · ${d.left} onboarding steps open`:''}${d.tutor?' · Tutor: '+_tpEsc(d.tutor):''}${d.remaining!=null?' · '+d.remaining+' hrs left':''}</div></div>
+      <span class="adm-stat-chip" style="background:${d.overdue_days>0?'#fef2f2;color:#991b1b':'#ecfdf5;color:#065f46'}">${d.overdue_days>0?d.overdue_days+' day'+(d.overdue_days===1?'':'s')+' overdue':'due today'}</span></div></div>`).join('');
+  const tut = j.tutorsDue.map(t => `<div class="adm-card"><div class="adm-card-top"><div class="adm-card-info"><div class="adm-card-name">${_tpEsc(t.name)} <span style="font-size:.68rem;font-weight:700;color:#0f766e;margin-left:.4rem">Weekly tutor check-in</span></div>
+      <div class="adm-card-meta">Students: ${_tpEsc(t.students.join(', '))} · last ${t.last||'never'}</div></div>
+      <button style="${_csmBtn}" onclick="csmTutorForm('${t.tutor_id}','${_tpEsc(t.name).replace(/'/g,'')}')">Log check-in</button></div><div id="csmT-${t.tutor_id}"></div></div>`).join('');
+  body.innerHTML = `<div class="adm-section-header">${j.due.length} student tasks and ${j.tutorsDue.length} tutor check-ins due. Students paid on or after ${_tpEsc(j.cutoff)} get the full onboarding checklist; older students get check-ins, milestones and renewals only.</div>
+    ${tut ? `<div class="adm-list">${tut}</div>` : ''}<div class="adm-list" style="margin-top:.8rem">${items || '<div style="padding:1.5rem;color:#64748b">Nothing due. Nice.</div>'}</div>`;
+}
+function csmTutorForm(tid, name) {
+  const box = document.getElementById('csmT-' + tid);
+  box.innerHTML = _csmSurvey('ct' + tid) + `<div style="margin-top:.5rem"><button style="${_csmBtn}" onclick="csmSaveTutor('${tid}')">Save check-in</button></div>`;
+}
+async function csmSaveTutor(tid) {
+  const r = _csmRead('ct' + tid);
+  try { await tutorAdminApi({action:'csm_checkin', kind:'tutor', tutor_id:tid, ...r}); buildCsmToday(); } catch (e) { alert(e.message); }
+}
+async function buildCsmStudents() {
+  const body = document.getElementById('admBody');
+  let j;
+  try { j = await tutorAdminApi({action:'csm_today'}); } catch (e) { body.innerHTML = `<div class="adm-error">${_tpEsc(e.message)}</div>`; return; }
+  let m;
+  try { m = await tutorAdminApi({action:'students'}); } catch (e) { body.innerHTML = `<div class="adm-error">${_tpEsc(e.message)}</div>`; return; }
+  window._csmDue = {}; for (const d of j.due) (window._csmDue[d.student_id] ||= []).push(d);
+  window._csmAll = m.students;
+  body.innerHTML = `<input id="csmSearch" placeholder="Search students" oninput="csmFilter()" style="padding:.5rem .8rem;border:1.5px solid #e5e7eb;border-radius:8px;font-size:.82rem;width:260px;margin-bottom:.8rem"><div id="csmList" class="adm-list"></div>`;
+  csmFilter();
+}
+function csmFilter() {
+  const q = (document.getElementById('csmSearch')?.value || '').toLowerCase();
+  document.getElementById('csmList').innerHTML = window._csmAll.filter(s => !q || (s.name||'').toLowerCase().includes(q)).map(s => {
+    const n = (window._csmDue[s.id] || []).length;
+    return `<div class="adm-card" style="cursor:pointer" onclick="csmOpen('${s.id}')"><div class="adm-card-top"><div class="adm-card-info"><div class="adm-card-name">${_tpEsc(s.name)}</div>
+      <div class="adm-card-meta">${_tpEsc((s.subjects||[]).join(', '))} · Tutor: <b>${_tpEsc(s.tutor||'none yet')}</b></div></div>
+      ${n?`<span class="adm-stat-chip" style="background:#fef2f2;color:#991b1b">${n} due</span>`:''}</div></div>`;
+  }).join('') || '<div style="padding:1.5rem;color:#64748b">No students.</div>';
+}
+async function csmOpen(id) {
+  const body = document.getElementById('admBody');
+  body.innerHTML = '<div style="text-align:center;padding:3rem;color:#64748b">Loading...</div>';
+  let j;
+  try { j = await tutorAdminApi({action:'csm_student', student_id:id}); } catch (e) { body.innerHTML = `<div class="adm-error">${_tpEsc(e.message)}</div>`; return; }
+  const s = j.student, h = s.hours, o = j.intake;
+  const steps = s.track === 'new' ? s.steps.map(r => {
+    const rec = r.record;
+    const right = r.done ? `<span style="color:#065f46;font-weight:700;font-size:.74rem">Done${rec&&rec.confidence?` · ${rec.ok===false?'not good':'good'} · ${rec.confidence}/5`:''}</span>${r.manual?` <a href="#" style="font-size:.7rem;color:#64748b" onclick="csmUndo('${s.id}','${r.key}');return false">undo</a>`:''}`
+      : !r.manual ? '<span style="color:#b45309;font-size:.74rem">Waiting (automatic)</span>'
+      : !r.ready ? '<span style="color:#94a3b8;font-size:.74rem">Not yet</span>'
+      : r.survey ? `<button style="${_csmGhost}" onclick="csmStepForm('${s.id}','${r.key}')">Check in</button>`
+      : `<button style="${_csmGhost}" onclick="csmStepDone('${s.id}','${r.key}')">Mark done</button>`;
+    return `<div style="padding:.5rem 0;border-top:1px solid #eef2f7"><div style="display:flex;justify-content:space-between;gap:.6rem;align-items:center;font-size:.82rem"><span>${r.done?'✅':'⬜'} ${_tpEsc(r.label)}</span><span>${right}</span></div><div id="csmS-${r.key}"></div></div>`;
+  }).join('') : '<div style="font-size:.78rem;color:#64748b">Established student: no onboarding checklist. Use the check-ins below.</div>';
+  const logBtn = (kind, label, extra='') => `<button style="${_csmGhost}" onclick="csmCheckinForm('${s.id}','${kind}'${extra})">${label}</button>`;
+  body.innerHTML = `<button style="${_csmGhost}" onclick="showAdminSection('csm-today')">← Back</button>
+    <div class="adm-card" style="margin-top:.7rem"><div class="adm-card-name" style="font-size:1.05rem">${_tpEsc(s.name)}</div>
+      <div class="adm-card-meta">${_tpEsc((s.subjects||[]).join(', '))} · Tutor: <b>${_tpEsc(s.tutor||'none yet')}</b> · ${s.sessions} session${s.sessions===1?'':'s'} · last family check-in ${s.last_family||'never'}</div>
+      <div style="margin-top:.6rem;font-size:.8rem"><b>${h.used}</b> of ${h.total} hrs used, <b>${h.remaining}</b> left (${h.pct}%) ${h.remaining<=5?'<span style="color:#b45309;font-weight:700"> · renewal conversation</span>':h.remaining<10?'<span style="color:#b45309;font-weight:700"> · mention hours left</span>':''}</div>
+      <div style="height:6px;background:#e5e7eb;border-radius:4px;margin-top:.4rem"><div style="height:6px;border-radius:4px;background:#c9a03a;width:${Math.min(100,h.pct)}%"></div></div></div>
+    ${j.due.length?`<div class="adm-card"><div class="adm-card-name">Due now</div>${j.due.map(d=>`<div style="font-size:.8rem;padding:.2rem 0">• ${_tpEsc(d.label)}${d.overdue_days?` <span style="color:#991b1b">(${d.overdue_days}d overdue)</span>`:''}</div>`).join('')}</div>`:''}
+    <div class="adm-card"><div class="adm-card-name">Checklist</div>${steps}</div>
+    <div class="adm-card"><div class="adm-card-name">Log a check-in</div><div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.5rem">
+      ${logBtn('family','Bi-weekly family check-in')}${logBtn('milestone','Milestone review',`,'${[25,50,75,100].filter(m=>h.pct>=m).pop()||25}'`)}${logBtn('renewal','Renewal check-in')}</div><div id="csmC"></div></div>
+    ${o?`<div class="adm-card"><details open><summary style="cursor:pointer;font-weight:700;font-size:.82rem;color:#1a3260">Family and student info</summary><div style="margin-top:.4rem">
+      ${_mgrField('Parent 1',[o.parent1_name,o.parent1_email,o.parent1_phone].filter(Boolean).join(' · '))}${_mgrField('Parent 2',[o.parent2_name,o.parent2_email,o.parent2_phone].filter(Boolean).join(' · '))}
+      ${_mgrField('Student contact',[o.student_email,o.student_phone].filter(Boolean).join(' · '))}${_mgrField('Preferred contact',o.preferred_contact)}${_mgrField('Contact notes',o.contact_notes)}
+      ${_mgrField('Time zone',o.timezone)}${_mgrField('Days',o.preferred_days)}${_mgrField('Times',o.preferred_times)}${_mgrField('Scheduling notes',o.scheduling_notes)}
+      ${_mgrField('Teacher',o.teacher_name)}${_mgrField('Current grade',o.current_grade)}${_mgrField('Target grade',o.target_grade)}${_mgrField('Next test',o.next_test_date)}${_mgrField('Struggles',o.struggles)}</div></details></div>`:'<div class="adm-card" style="font-size:.78rem;color:#b45309">Intake form not in yet</div>'}
+    <div class="adm-card"><div class="adm-card-name">Notes</div>
+      <textarea id="csmNote" rows="2" placeholder="Add a note (what you learned about this family or student)" style="width:100%;box-sizing:border-box;margin-top:.4rem;padding:.5rem;border:1.5px solid #e5e7eb;border-radius:8px;font-family:inherit;font-size:.8rem"></textarea>
+      <button style="${_csmBtn};margin-top:.4rem" onclick="csmAddNote('${s.id}')">Save note</button>
+      ${j.notes.map(n=>`<div style="margin-top:.6rem;font-size:.78rem;border-top:1px solid #eef2f7;padding-top:.4rem"><span style="color:#64748b">${new Date(n.created_at).toLocaleDateString()} · ${_tpEsc(n.author||'')}</span><div>${_tpEsc(n.body)}</div></div>`).join('')}</div>
+    <div class="adm-card"><div class="adm-card-name">Check-in history</div>${j.checkins.map(c=>`<div style="font-size:.78rem;padding:.3rem 0;border-top:1px solid #eef2f7"><b>${_tpEsc(c.kind)}${c.milestone?' '+_tpEsc(c.milestone)+'%':''}</b> · ${new Date(c.created_at).toLocaleDateString()} · ${c.ok===false?'not good':'good'} · ${c.confidence||'-'}/5 · ${_tpEsc(c.done_by||'')}${c.notes?`<div style="color:#475569">${_tpEsc(c.notes)}</div>`:''}</div>`).join('')||'<div style="font-size:.78rem;color:#64748b">None yet.</div>'}</div>`;
+  window._csmCur = s.id;
+}
+async function csmStepDone(sid, key) { try { await tutorAdminApi({action:'csm_step', student_id:sid, step_key:key}); csmOpen(sid); } catch (e) { alert(e.message); } }
+async function csmUndo(sid, key) { try { await tutorAdminApi({action:'csm_step', student_id:sid, step_key:key, undo:true}); csmOpen(sid); } catch (e) { alert(e.message); } }
+function csmStepForm(sid, key) {
+  document.getElementById('csmS-' + key).innerHTML = _csmSurvey('cs' + key) + `<div style="margin-top:.5rem"><button style="${_csmBtn}" onclick="csmStepSave('${sid}','${key}')">Save</button></div>`;
+}
+async function csmStepSave(sid, key) {
+  try { await tutorAdminApi({action:'csm_step', student_id:sid, step_key:key, ..._csmRead('cs' + key)}); csmOpen(sid); } catch (e) { alert(e.message); }
+}
+function csmCheckinForm(sid, kind, milestone) {
+  document.getElementById('csmC').innerHTML = `<div style="margin-top:.6rem;font-size:.8rem;font-weight:700">${kind==='family'?'Bi-weekly family check-in':kind==='milestone'?milestone+'% milestone review':'Renewal check-in'}</div>` + _csmSurvey('cc')
+    + `<div style="margin-top:.5rem"><button style="${_csmBtn}" onclick="csmCheckinSave('${sid}','${kind}','${milestone||''}')">Save check-in</button></div>`;
+}
+async function csmCheckinSave(sid, kind, milestone) {
+  try { await tutorAdminApi({action:'csm_checkin', kind, student_id:sid, milestone, ..._csmRead('cc')}); csmOpen(sid); } catch (e) { alert(e.message); }
+}
+async function csmAddNote(sid) {
+  const v = document.getElementById('csmNote').value;
+  try { await tutorAdminApi({action:'csm_note', student_id:sid, body:v}); csmOpen(sid); } catch (e) { alert(e.message); }
 }

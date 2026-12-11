@@ -3,9 +3,11 @@
 // Never deletes rows. Never edits existing tutors; only new tutors created via approve carry a cap.
 import { RUBRIC, rubricSummary, qualifiedSubjects, HOURS_PER_STUDENT, scoreMatch, slotsLeft } from './_tutor-rules.js';
 import { sb, sbEnv, cors, sendMail, esc, ADMIN_EMAIL } from './_sb.js';
+import { computeCsm, STEPS } from './_csm.js';
 
 const HUB_URL = 'https://gamma.app/docs/Northstar-Tutor-Hub-Your-Complete-Onboarding-Guide-vmvwl4l8iyxyg9s';
 const MANAGER_ACTIONS = ['login', 'list', 'set_status', 'score', 'call', 'video_decision', 'approve', 'matches', 'assign', 'set_gender', 'board', 'board_set', 'students', 'tutors', 'email_tutor_form'];
+const CSM_ACTIONS = ['csm_today', 'csm_student', 'csm_step', 'csm_checkin', 'csm_note'];
 const STATUSES = ['applied', 'dq', 'audition_pending', 'quiz_pending', 'quiz_failed', 'video_review', 'call_pending', 'approved', 'rejected'];
 
 export default async function handler(req, res) {
@@ -19,26 +21,27 @@ export default async function handler(req, res) {
   // Two roles. admin: the NAP-ADMIN code. manager: an active key from staff_access.
   // Managers get a fixed set of actions and never receive pay, billing or session data.
   const code = String(req.headers['x-admin-code'] || '');
-  let role = null, staff = null;
+  let role = null, staff = null, isCsm = false;
   if (code && code === (process.env.ADMIN_CODE || 'NAP-ADMIN')) role = 'admin';
   else if (/^[A-Za-z0-9-]{6,40}$/.test(code)) {
     try {
       const r = await sb(env, 'GET', `staff_access?code=eq.${encodeURIComponent(code)}&active=eq.true&select=id,name,role`);
-      if (r?.[0]) { role = 'manager'; staff = r[0]; }
+      if (r?.[0]) { role = 'manager'; staff = r[0]; isCsm = r[0].role === 'csm'; }
     } catch (e) { console.error('[tutor-admin] staff lookup', e.message); }
   }
   if (!role) return res.status(401).json({ error: 'Not authorized' });
-  if (role === 'manager' && !MANAGER_ACTIONS.includes(action)) return res.status(403).json({ error: 'Not allowed' });
+  if (role === 'manager' && !MANAGER_ACTIONS.includes(action) && !(isCsm && CSM_ACTIONS.includes(action))) return res.status(403).json({ error: 'Not allowed' });
   const isMgr = role === 'manager';
   try {
     if (action === 'login') {
       if (staff) await sb(env, 'PATCH', `staff_access?id=eq.${staff.id}`, { last_login: new Date().toISOString() }, 'return=minimal');
-      return res.status(200).json({ ok: true, role, name: staff?.name || 'Admin' });
+      return res.status(200).json({ ok: true, role, staff_role: isCsm ? 'csm' : (staff ? 'manager' : 'admin'), name: staff?.name || 'Admin' });
     }
     if (action === 'staff_list' || action === 'staff_add' || action === 'staff_set_active') {
       if (isMgr) return res.status(403).json({ error: 'Not allowed' });
       return res.status(200).json(await staffAdmin(env, action, b));
     }
+    if (CSM_ACTIONS.includes(action)) return res.status(200).json(await csm(env, action, b, staff?.name || 'CSM'));
     if (action === 'students') return res.status(200).json(await mgrStudents(env));
     if (action === 'tutors') return res.status(200).json(await mgrTutors(env));
     if (action === 'email_tutor_form') return res.status(200).json(await emailTutorForm(env, b));
@@ -242,9 +245,10 @@ async function staffAdmin(env, action, b) {
   if (action === 'staff_add') {
     const name = String(b.name || '').trim().slice(0, 80);
     if (!name) throw new Error('Add a name');
-    const code = 'MGR-' + Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
-    await sb(env, 'POST', 'staff_access', { name, code, role: 'manager', active: true });
-    return { ok: true, code };
+    const kind = b.role === 'csm' ? 'csm' : 'manager';
+    const code = (kind === 'csm' ? 'CSM-' : 'MGR-') + Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
+    await sb(env, 'POST', 'staff_access', { name, code, role: kind, active: true });
+    return { ok: true, code, role: kind };
   }
   if (action === 'staff_set_active') {
     await sb(env, 'PATCH', `staff_access?id=eq.${enc(b.id)}`, { active: !!b.active }, 'return=minimal');
@@ -311,4 +315,105 @@ async function emailTutorForm(env, b) {
       + rows.map(([k, x]) => `<tr><td style="border-bottom:1px solid #eee;color:#666;vertical-align:top"><b>${esc(k)}</b></td><td style="border-bottom:1px solid #eee">${esc(v(x))}</td></tr>`).join('') + `</table>` });
   if (emailed) await sb(env, 'POST', 'student_checklist?on_conflict=student_id', { student_id: st.id, trimmed_form_sent: true, updated_at: new Date().toISOString() }, 'resolution=merge-duplicates,return=minimal');
   return { ok: true, emailed, tutor: tu.name };
+}
+
+
+// ---- CSM workspace: checklist, check-ins and notes. Never returns pay, billing or tutor rates. ----
+async function csmData(env) {
+  const [students, tutors, sessions, onboarding, homework, checklist, steps, checkins] = await Promise.all([
+    sb(env, 'GET', 'students?select=id,name,subjects,tutor_id,status,hours_total,hours_used,payment_status,payment_date,created_at&order=name'),
+    sb(env, 'GET', 'tutors?select=id,name'),
+    sbAll(env, 'sessions?select=student_id,session_date,duration_hours,approved&order=id'),
+    sb(env, 'GET', 'onboarding_responses?select=student_id,student_name'),
+    sb(env, 'GET', 'homework?select=student_id,title,status&title=ilike.*diagnostic*'),
+    sb(env, 'GET', 'student_checklist?select=*'),
+    sb(env, 'GET', 'csm_steps?select=*'),
+    sbAll(env, 'csm_checkins?select=*&order=created_at.desc,id'),
+  ]);
+  return { students, tutors, sessions, onboarding, homework, checklist, steps, checkins };
+}
+// PostgREST caps a response at 1000 rows by default, so page through.
+async function sbAll(env, path) {
+  const out = [];
+  for (let off = 0; off < 50000; off += 1000) {
+    const rows = await sb(env, 'GET', `${path}&limit=1000&offset=${off}`);
+    out.push(...rows);
+    if (rows.length < 1000) break;
+  }
+  return out;
+}
+const CSM_CUTOFF = () => process.env.CSM_CUTOFF || '2026-11-24';
+const CHECKIN_KINDS = ['family', 'tutor', 'milestone', 'renewal'];
+const MANUAL = Object.fromEntries(STEPS.filter(x => x.manual).map(x => [x.key, x]));
+
+async function csm(env, action, b, who) {
+  if (action === 'csm_today') {
+    const r = computeCsm(await csmData(env), new Date(), CSM_CUTOFF());
+    return { due: r.due, tutorsDue: r.tutorsDue, counts: { students: r.students.length, newTrack: r.students.filter(x => x.track === 'new').length }, cutoff: r.cutoff };
+  }
+  if (action === 'csm_student') {
+    const id = String(b.student_id || '');
+    const r = computeCsm(await csmData(env), new Date(), CSM_CUTOFF());
+    const st = r.students.find(x => x.id === id);
+    if (!st) throw new Error('Student not found');
+    const [notes, checkins, intake] = await Promise.all([
+      sb(env, 'GET', `csm_notes?student_id=eq.${enc(id)}&select=id,body,author,created_at&order=created_at.desc&limit=50`),
+      sb(env, 'GET', `csm_checkins?student_id=eq.${enc(id)}&select=id,kind,milestone,ok,confidence,notes,done_by,created_at&order=created_at.desc&limit=30`),
+      mgrStudents(env).then(j => j.students.find(x => x.id === id)?.intake || null),
+    ]);
+    return { student: st, due: r.due.filter(d => d.student_id === id), notes, checkins, intake };
+  }
+  if (action === 'csm_step') {
+    const def = MANUAL[b.step_key];
+    if (!def) throw new Error('Unknown step');
+    const sid = String(b.student_id || '');
+    if (!sid) throw new Error('Missing student');
+    if (def.store === 'checklist') {
+      await sb(env, 'POST', 'student_checklist?on_conflict=student_id', { student_id: sid, [def.key]: b.undo ? false : true, updated_at: new Date().toISOString() }, 'resolution=merge-duplicates,return=minimal');
+      return { ok: true };
+    }
+    if (b.undo) { await sb(env, 'DELETE', `csm_steps?student_id=eq.${enc(sid)}&step_key=eq.${enc(def.key)}`, undefined, 'return=minimal'); return { ok: true }; }
+    const row = { student_id: sid, step_key: def.key, done_by: who, done_at: new Date().toISOString(), notes: String(b.notes || '').slice(0, 1500) };
+    if (def.survey) {
+      if (typeof b.ok !== 'boolean') throw new Error('Answer: did it go well?');
+      const c = Number(b.confidence);
+      if (!(c >= 1 && c <= 5)) throw new Error('Pick a confidence from 1 to 5');
+      row.ok = b.ok; row.confidence = c;
+    }
+    await sb(env, 'POST', 'csm_steps?on_conflict=student_id,step_key', row, 'resolution=merge-duplicates,return=minimal');
+    if (def.survey) await flag(env, sid, def.label, row, who);
+    return { ok: true };
+  }
+  if (action === 'csm_checkin') {
+    if (!CHECKIN_KINDS.includes(b.kind)) throw new Error('Bad kind');
+    const row = { kind: b.kind, done_by: who, notes: String(b.notes || '').slice(0, 1500) };
+    if (b.kind === 'tutor') { if (!b.tutor_id) throw new Error('Missing tutor'); row.tutor_id = b.tutor_id; }
+    else { if (!b.student_id) throw new Error('Missing student'); row.student_id = b.student_id; }
+    if (b.kind === 'milestone') row.milestone = String(b.milestone || '');
+    if (typeof b.ok === 'boolean') row.ok = b.ok;
+    const c = Number(b.confidence); if (c >= 1 && c <= 5) row.confidence = c;
+    if (typeof row.ok !== 'boolean' || !row.confidence) throw new Error('Answer the two survey questions first');
+    await sb(env, 'POST', 'csm_checkins', row, 'return=minimal');
+    await flag(env, row.student_id, b.kind + ' check-in', row, who, row.tutor_id);
+    return { ok: true };
+  }
+  if (action === 'csm_note') {
+    const body = String(b.body || '').trim().slice(0, 2000);
+    if (!body) throw new Error('Write a note');
+    if (!b.student_id && !b.tutor_id) throw new Error('Missing student or tutor');
+    await sb(env, 'POST', 'csm_notes', { student_id: b.student_id || null, tutor_id: b.tutor_id || null, body, author: who }, 'return=minimal');
+    return { ok: true };
+  }
+}
+
+// Tell Sahib right away when a CSM survey comes back "not good" or low confidence.
+async function flag(env, studentId, what, row, who, tutorId) {
+  if (row.ok !== false && !(row.confidence && row.confidence <= 2)) return;
+  try {
+    let name = '';
+    if (studentId) name = (await sb(env, 'GET', `students?id=eq.${enc(studentId)}&select=name`))?.[0]?.name || '';
+    else if (tutorId) name = (await sb(env, 'GET', `tutors?id=eq.${enc(tutorId)}&select=name`))?.[0]?.name || '';
+    await sendMail({ to: ADMIN_EMAIL, subject: `CSM flag: ${what} (${name})`,
+      html: `<p>${esc(who)} logged <b>${esc(what)}</b> for <b>${esc(name)}</b>.</p><p>Went well: <b>${row.ok === false ? 'No' : 'Yes'}</b> · Confidence: <b>${esc(row.confidence ?? 'n/a')}/5</b></p><p>${esc(row.notes || '')}</p>` });
+  } catch (e) { console.error('[csm] flag mail', e.message); }
 }
