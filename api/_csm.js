@@ -1,127 +1,140 @@
-// CSM workspace logic (pure functions, no I/O). Underscore prefix: not a Vercel route.
-// Hours are an hour bank. Pay, billing and tutor rates are never read here.
+// CSM workspace logic (pure, no I/O). Underscore prefix: not a Vercel route.
+// A short to-do list per client and per tutor candidate. Hours are an hour bank. Pay is never read here.
 export const DAY = 86400000;
-export const FAMILY_EVERY_DAYS = 14;
-export const TUTOR_EVERY_DAYS = 7;
-export const LOW_HOURS = 10;       // under this: mention hours at every check-in
-export const RENEWAL_HOURS = 5;    // at or under this: renewal check-in
-export const MILESTONES = [25, 50, 75, 100];
+export const RENEWAL_HOURS = 5;
+export const LOW_HOURS = 10;
 
-// Onboarding steps in order. auto = computed from data, manual = CSM checks it off.
-export const STEPS = [
-  { key: 'welcome_sent',       label: 'Welcome email delivered',                 manual: true,  store: 'checklist' },
-  { key: 'form_in',            label: 'Onboarding form submitted',               manual: false },
-  { key: 'tutor_matched',      label: 'Tutor matched',                           manual: false },
-  { key: 'tutor_confirmed',    label: 'Tutor confirmed the full commitment',     manual: true },
-  { key: 'trimmed_form_sent',  label: 'Trimmed form sent to tutor',              manual: true,  store: 'checklist' },
-  { key: 'group_chat',         label: 'Group chat created and intro sent',       manual: true,  store: 'checklist' },
-  { key: 'intro_video',        label: 'Tutor intro video received',              manual: true },
-  { key: 'first_session_set',  label: 'First session scheduled',                 manual: true,  autoIf: d => d.sessions >= 1 },
-  { key: 'diag_assigned',      label: 'Diagnostic assigned',                     manual: false },
-  { key: 's1_checkin',         label: 'Check-in after session 1',                manual: true,  survey: true, needsSessions: 1 },
-  { key: 'diag_done',          label: 'Diagnostic completed',                    manual: false },
-  { key: 'diag_voice',         label: 'Tutor sent diagnostic voice message',     manual: true },
-  { key: 'game_plan',          label: 'Game plan updated after diagnostic',      manual: true },
-  { key: 's3_checkin',         label: 'Session 3 check-in (guarantee decision)', manual: true,  survey: true, needsSessions: 3 },
+// ready(ctx) says when a step becomes available. auto(ctx) says the portal already knows it is done.
+export const CLIENT_STEPS = [
+  { key: 'form_in',         label: 'Onboarding form is in. Read availability, schedule and subject.', auto: c => c.formIn },
+  { key: 'tutor_matched',   label: 'Match a tutor: good fit, matches their availability, comfortable in the subject.', auto: c => c.tutorMatched },
+  { key: 'tutor_confirmed', label: 'Call the tutor: confirm the student and that they can commit to all the hours.' },
+  { key: 'group_chat',      label: 'Create the WhatsApp group chat and send the intro text.' },
+  { key: 'intro_video',     label: 'Tutor sent their intro video in the chat.' },
+  { key: 'first_session_set', label: 'First session scheduled.', auto: c => c.sessions >= 1 },
+  { key: 'syllabus',        label: 'Get the class calendar and syllabus from the student (if needed).', canSkip: true },
+  { key: 'diagnostic',      label: 'Diagnostic: tell the student to take it (only if the timing makes sense, skip near finals).', canSkip: true },
+  { key: 'first_session_done', label: 'First session happened.', auto: c => c.sessions >= 1 },
+  { key: 'call_s1',         label: 'Call the student and the tutor after session 1: was everything good, any changes?', survey: true, ready: (c, done) => done.first_session_done },
+  { key: 'call_s3',         label: 'Call after session 3: tutor fit guarantee. Are we good to stick with this tutor? Check student and tutor.', survey: true, ready: (c, done) => c.linked ? c.sessions >= 3 : done.call_s1 },
+  { key: 'testimonial',     label: 'End of program: ask for a testimonial.', ready: c => c.remaining != null && c.remaining <= RENEWAL_HOURS, canSkip: true },
+  { key: 'upsell',          label: 'End of program: talk about more hours or another subject (tag Sahib to close).', ready: c => c.remaining != null && c.remaining <= RENEWAL_HOURS, canSkip: true },
+];
+export const CANDIDATE_STEPS = [
+  { key: 'screen',      label: 'Intro call, or send the audition assignment so they record their video.' },
+  { key: 'pass',        label: 'Passed? Energy, charisma, qualified, well spoken, carries themselves well.', survey: true },
+  { key: 'sop_sent',    label: 'Send the tutor SOP so they see what tutoring at Northstar looks like.' },
+  { key: 'commitment',  label: 'Commitment confirmed: comfortable with finals and their own studies, no drop off.' },
+  { key: 'onboarding_call', label: 'Onboarding call on Google Meet: expectations, scheduling, being proactive.' },
+  { key: 'contract',    label: 'Contract signed.' },
+  { key: 'in_system',   label: 'Added to the portal (tutor profile and login code).', auto: c => !!c.portalTutor },
+  { key: 'intro_video', label: 'General intro video on file (name, school, major, excited, tutored the subject before).' },
+  { key: 'first_student', label: 'First student assigned. Start with 1 to 2 students, add more later.' },
 ];
 
-export function hoursUsed(student, approvedHours) {
-  return Math.max(Number(student.hours_used) || 0, Number(approvedHours) || 0);
+// Bigger Google Meet review points. 30 hours or less: every 10 hours. Longer: every 25 percent.
+export function meetPoints(total) {
+  total = Number(total) || 0;
+  if (!total) return [];
+  const step = total <= 30 ? 10 : Math.round((total / 4) * 2) / 2;
+  const pts = [];
+  for (let h = step; h < total + 0.001; h += step) pts.push(Math.round(h * 2) / 2);
+  if (!pts.includes(total) && total - (pts[pts.length - 1] || 0) > step / 2) pts.push(total);
+  return pts;
 }
+const ago = (ms, now) => Math.max(0, Math.floor((now - ms) / DAY));
+const iso = ms => new Date(ms).toISOString().slice(0, 10);
 
-// data: { students, tutors, sessions, onboarding, homework, checklist, steps, checkins }
-export function computeCsm(data, now = new Date(), cutoff = '2026-11-24') {
+// data: { clients, candidates, tasks, logs, students, sessions, onboarding, tutors }
+export function computeCsm(data, now = new Date()) {
   const t0 = now.getTime();
   const tn = Object.fromEntries(data.tutors.map(t => [t.id, t.name]));
-  const by = (rows, k) => { const m = {}; for (const r of rows) (m[r[k]] ||= []).push(r); return m; };
-  const sessBy = by(data.sessions.filter(s => s.approved !== false), 'student_id');
-  const stepBy = by(data.steps, 'student_id');
-  const chkBy = by(data.checkins.filter(c => c.student_id), 'student_id');
-  const tchkBy = by(data.checkins.filter(c => c.kind === 'tutor' && c.tutor_id), 'tutor_id');
-  const hwBy = by(data.homework, 'student_id');
-  const ckBy = Object.fromEntries(data.checklist.map(c => [c.student_id, c]));
+  const stu = Object.fromEntries(data.students.map(s => [s.id, s]));
+  const group = (rows, kind) => { const m = {}; for (const r of rows) if (r.owner_kind === kind) (m[r.owner_id] ||= []).push(r); return m; };
+  const tasksBy = { client: group(data.tasks, 'client'), candidate: group(data.tasks, 'candidate') };
+  const logsBy = { client: group(data.logs, 'client'), tutor: group(data.logs, 'tutor') };
   const obIds = new Set(data.onboarding.map(o => o.student_id).filter(Boolean));
-  const obNames = new Set(data.onboarding.map(o => (o.student_name || '').toLowerCase()));
-  const due = [];
-  const students = [];
+  const sessBy = {};
+  for (const s of data.sessions) if (s.approved !== false) (sessBy[s.student_id] ||= []).push(s);
+  const todo = [];
+  const clients = [];
+  const activeTutors = {};
 
-  const roster = data.students.filter(s => s.status !== 'inactive' && s.payment_status === 'paid' && Number(s.hours_total) > 0);
-  for (const s of roster) {
-    const sess = sessBy[s.id] || [];
+  for (const c of data.clients.filter(x => !x.archived)) {
+    const st = c.portal_student_id ? stu[c.portal_student_id] : null;
+    const sess = st ? (sessBy[st.id] || []) : [];
     const approvedHours = sess.reduce((a, x) => a + (Number(x.duration_hours) || 0), 0);
-    const used = hoursUsed(s, approvedHours);
-    const total = Number(s.hours_total);
-    const remaining = Math.max(0, total - used);
-    const pct = total ? Math.round((used / total) * 100) : 0;
-    const dated = sess.filter(x => x.session_date).map(x => new Date(x.session_date + 'T12:00:00').getTime()).sort((a, b) => a - b);
-    const firstSession = dated[0] || null;
-    const myStep = Object.fromEntries((stepBy[s.id] || []).map(x => [x.step_key, x]));
-    const ck = ckBy[s.id] || {};
-    const diag = (hwBy[s.id] || []).filter(h => /diagnostic/i.test(h.title || ''));
-    const isNew = s.payment_date && s.payment_date >= cutoff;
-    const enrolled = s.payment_date ? new Date(s.payment_date + 'T12:00:00').getTime() : (s.created_at ? new Date(s.created_at).getTime() : t0);
+    const total = Number(st?.hours_total ?? c.hours_total) || null;
+    const used = st ? Math.max(Number(st.hours_used) || 0, approvedHours) : null;
+    const remaining = total != null && used != null ? Math.max(0, +(total - used).toFixed(1)) : null;
+    const tutorId = c.tutor_id || st?.tutor_id || null;
+    const ctx = { linked: !!st, formIn: st ? obIds.has(st.id) : false, tutorMatched: !!tutorId, sessions: sess.length, remaining };
+    const rec = Object.fromEntries((tasksBy.client[c.id] || []).map(t => [t.task_key, t]));
+    const done = {};
+    const rows = CLIENT_STEPS.map(s => {
+      const r = rec[s.key];
+      const isDone = !!(s.auto && s.auto(ctx)) || !!(r && !r.skipped);
+      const skipped = !!(r && r.skipped);
+      done[s.key] = isDone;
+      return { key: s.key, label: s.label, survey: !!s.survey, canSkip: !!s.canSkip, auto: !!(s.auto && s.auto(ctx)), done: isDone, skipped, record: r || null, ready: true };
+    });
+    for (const r of rows) { const s = CLIENT_STEPS.find(x => x.key === r.key); r.ready = s.ready ? !!s.ready(ctx, done) : true; }
+    const created = new Date(c.created_at).getTime();
+    const open = rows.filter(r => !r.done && !r.skipped && r.ready);
+    const next = open.find(r => !r.survey && !['testimonial', 'upsell'].includes(r.key));
+    const add = (label, key, extra = {}) => todo.push({ owner_kind: 'client', owner_id: c.id, name: c.name, label, key, ...extra });
+    if (next) add(next.label, next.key, { type: 'step', overdue_days: ago(created, t0), left: rows.filter(r => !r.done && !r.skipped && !r.survey && !['testimonial', 'upsell'].includes(r.key)).length });
+    for (const r of open) if (r.survey || ['testimonial', 'upsell'].includes(r.key)) add(r.label, r.key, { type: 'step', survey: r.survey, overdue_days: 0 });
 
-    const auto = {
-      form_in: obIds.has(s.id) || obNames.has((s.name || '').toLowerCase()),
-      tutor_matched: !!s.tutor_id,
-      diag_assigned: diag.length > 0,
-      diag_done: diag.some(h => h.status && h.status !== 'pending'),
-    };
-    const doneOf = st => {
-      if (!st.manual) return !!auto[st.key];
-      if (st.store === 'checklist') return !!ck[st.key];
-      if (st.autoIf && st.autoIf({ sessions: sess.length })) return true;
-      return !!myStep[st.key];
-    };
-    const stepRows = STEPS.map(st => ({ key: st.key, label: st.label, manual: st.manual, survey: !!st.survey,
-      done: doneOf(st), ready: !st.needsSessions || sess.length >= st.needsSessions, record: myStep[st.key] || null }));
-
-    const add = (type, label, dueMs, extra = {}) => due.push({ student_id: s.id, name: s.name, tutor: tn[s.tutor_id] || null, type, label,
-      due: new Date(dueMs).toISOString().slice(0, 10), overdue_days: Math.max(0, Math.floor((t0 - dueMs) / DAY)), ...extra });
-
-    if (isNew) {
-      // Onboarding: show only the next open step, plus any session check-in that is ready (those are time critical).
-      const open = stepRows.filter(r => !r.done && r.ready && (r.key !== 'diag_done' || sess.length >= 1));
-      const next = open.find(r => !r.survey);
-      for (const r of open) {
-        if (!r.survey && r !== next) continue;
-        const need = STEPS.find(x => x.key === r.key).needsSessions;
-        const base = r.survey ? (dated[need - 1] || t0) : enrolled;
-        add('onboarding', r.label, base, { step: r.key, survey: r.survey, left: open.filter(x => !x.survey).length });
-      }
+    // Recurring: bi-weekly family check-in, Google Meet reviews, renewal.
+    const logs = (logsBy.client[c.id] || []).slice().sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    const lastOf = k => logs.find(l => l.kind === k);
+    const started = done.first_session_done;
+    const lastFam = lastOf('family_biweekly');
+    let famDue = null;
+    if (started) {
+      const first = sess.map(x => new Date(x.session_date + 'T12:00:00').getTime()).filter(Boolean).sort((a, b) => a - b)[0] || created;
+      famDue = (lastFam ? new Date(lastFam.created_at).getTime() : first) + 14 * DAY;
+      if (famDue <= t0 + DAY) add('Bi-weekly check-in with the parent and student', 'family_biweekly', { type: 'recurring', survey: true, overdue_days: ago(famDue, t0), remaining });
     }
-
-    // Family check-in every 14 days. First one is due 14 days after the first session.
-    const fam = (chkBy[s.id] || []).filter(c => c.kind === 'family').map(c => new Date(c.created_at).getTime()).sort((a, b) => b - a)[0];
-    if (s.tutor_id && (firstSession || !isNew)) {
-      const dueAt = fam ? fam + FAMILY_EVERY_DAYS * DAY : (isNew && firstSession ? firstSession + FAMILY_EVERY_DAYS * DAY : t0 - DAY);
-      if (dueAt <= t0 + DAY) add('family', 'Bi-weekly family check-in', dueAt, { last: fam ? new Date(fam).toISOString().slice(0, 10) : null, remaining, low: remaining < LOW_HOURS });
+    const pts = meetPoints(total);
+    const gotMeet = logs.filter(l => l.kind === 'meet').map(l => Number(l.meet_hours));
+    let meetDue = null;
+    if (used != null) {
+      const reached = pts.filter(p => used >= p - 0.001);
+      meetDue = reached.filter(p => !gotMeet.some(g => Math.abs(g - p) < 0.01)).pop() ?? null;
+      if (meetDue != null) add(`Google Meet review at ${meetDue} hours (progress, tutor fit, changes)`, 'meet', { type: 'recurring', survey: true, meet_hours: meetDue, overdue_days: 0 });
     }
-    // Milestone reviews at 25/50/75/100% of hours.
-    const got = new Set((chkBy[s.id] || []).filter(c => c.kind === 'milestone').map(c => String(c.milestone)));
-    const hit = MILESTONES.filter(m => pct >= m).pop();
-    if (hit && !got.has(String(hit))) add('milestone', `${hit}% milestone review (testimonial if happy)`, t0, { milestone: hit });
-    // Renewal check-in at 5 hours or less, repeating every 14 days until logged as a new purchase.
-    if (remaining <= RENEWAL_HOURS) {
-      const ren = (chkBy[s.id] || []).filter(c => c.kind === 'renewal').map(c => new Date(c.created_at).getTime()).sort((a, b) => b - a)[0];
-      if (!ren || ren + 14 * DAY <= t0) add('renewal', `Renewal check-in (${remaining} hrs left)`, ren ? ren + 14 * DAY : t0, { remaining });
-    }
-    students.push({ id: s.id, name: s.name, tutor: tn[s.tutor_id] || null, tutor_id: s.tutor_id, subjects: s.subjects, track: isNew ? 'new' : 'established',
-      hours: { total, used, remaining, pct }, sessions: sess.length, steps: stepRows, last_family: fam ? new Date(fam).toISOString().slice(0, 10) : null });
+    const lastRen = lastOf('renewal');
+    if (remaining != null && remaining <= RENEWAL_HOURS && (!lastRen || new Date(lastRen.created_at).getTime() + 14 * DAY <= t0))
+      add(`Renewal check-in: ${remaining} hours left. Time to re-up (tag Sahib to close).`, 'renewal', { type: 'recurring', survey: true, overdue_days: 0, remaining });
+    if (tutorId) (activeTutors[tutorId] ||= { created, names: [] }).names.push(c.name), activeTutors[tutorId].created = Math.min(activeTutors[tutorId].created, created);
+    clients.push({ id: c.id, name: c.name, parent_name: c.parent_name, contact: c.contact, subject: c.subject || (st?.subjects || []).join(', '), timezone: c.timezone || st?.timezone || null,
+      availability: c.availability, notes: c.notes, linked: !!st, tutor_id: tutorId, tutor: tn[tutorId] || null, hours: { total, used, remaining, low: remaining != null && remaining < LOW_HOURS },
+      sessions: sess.length, steps: rows, meet_points: pts, meets_done: gotMeet, last_family: lastFam ? iso(new Date(lastFam.created_at).getTime()) : null,
+      history: logs.slice(0, 20).map(l => ({ kind: l.kind, meet_hours: l.meet_hours, ok: l.ok, confidence: l.confidence, notes: l.notes, by: l.done_by, at: l.created_at })) });
   }
 
-  // Weekly tutor check-ins: every tutor with at least one active student.
-  const activeBy = {};
-  for (const s of students) if (s.tutor_id) (activeBy[s.tutor_id] ||= []).push(s.name);
+  // Weekly tutor check-ins, only for tutors who have one of her clients.
   const tutorsDue = [];
-  for (const [tid, names] of Object.entries(activeBy)) {
-    const last = (tchkBy[tid] || []).map(c => new Date(c.created_at).getTime()).sort((a, b) => b - a)[0];
-    const dueAt = last ? last + TUTOR_EVERY_DAYS * DAY : t0 - DAY;
-    if (dueAt <= t0 + DAY) tutorsDue.push({ tutor_id: tid, name: tn[tid] || 'Tutor', students: names, last: last ? new Date(last).toISOString().slice(0, 10) : null,
-      due: new Date(dueAt).toISOString().slice(0, 10), overdue_days: Math.max(0, Math.floor((t0 - dueAt) / DAY)) });
+  for (const [tid, v] of Object.entries(activeTutors)) {
+    const last = (logsBy.tutor[tid] || []).map(l => new Date(l.created_at).getTime()).sort((a, b) => b - a)[0];
+    const dueAt = (last || v.created) + 7 * DAY;
+    if (dueAt <= t0 + DAY) todo.push({ owner_kind: 'tutor', owner_id: tid, name: tn[tid] || 'Tutor', label: `Weekly tutor check-in (${v.names.join(', ')})`, key: 'tutor_weekly', type: 'recurring', survey: true, overdue_days: ago(dueAt, t0) });
   }
-  const rank = { onboarding: 0, renewal: 1, milestone: 2, family: 3 };
-  due.sort((a, b) => b.overdue_days - a.overdue_days || rank[a.type] - rank[b.type]);
-  tutorsDue.sort((a, b) => b.overdue_days - a.overdue_days);
-  return { due, tutorsDue, students, cutoff };
+
+  const candidates = [];
+  for (const k of data.candidates.filter(x => !x.archived)) {
+    const rec = Object.fromEntries((tasksBy.candidate[k.id] || []).map(t => [t.task_key, t]));
+    const ctx = { portalTutor: k.portal_tutor_id };
+    const rows = CANDIDATE_STEPS.map(s => {
+      const r = rec[s.key]; const auto = !!(s.auto && s.auto(ctx));
+      return { key: s.key, label: s.label, survey: !!s.survey, auto, done: auto || !!(r && !r.skipped), record: r || null, ready: true };
+    });
+    const next = rows.find(r => !r.done);
+    if (next) todo.push({ owner_kind: 'candidate', owner_id: k.id, name: k.name + ' (tutor candidate)', label: next.label, key: next.key, type: 'step', survey: next.survey, overdue_days: ago(new Date(k.created_at).getTime(), t0) });
+    candidates.push({ id: k.id, name: k.name, email: k.email, phone: k.phone, source: k.source, notes: k.notes, steps: rows, left: rows.filter(r => !r.done).length });
+  }
+  todo.sort((a, b) => (b.overdue_days || 0) - (a.overdue_days || 0));
+  return { todo, clients, candidates, tutorsDue };
 }
