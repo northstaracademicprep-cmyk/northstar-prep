@@ -3,11 +3,11 @@
 // Never deletes rows. Never edits existing tutors; only new tutors created via approve carry a cap.
 import { RUBRIC, rubricSummary, qualifiedSubjects, HOURS_PER_STUDENT, scoreMatch, slotsLeft } from './_tutor-rules.js';
 import { sb, sbEnv, cors, sendMail, esc, ADMIN_EMAIL } from './_sb.js';
-import { computeCsm, CLIENT_STEPS, CANDIDATE_STEPS } from './_csm.js';
+import { computeCsm, stepDef, LOG_KINDS } from './_csm.js';
 
 const HUB_URL = 'https://gamma.app/docs/Northstar-Tutor-Hub-Your-Complete-Onboarding-Guide-vmvwl4l8iyxyg9s';
 const MANAGER_ACTIONS = ['login', 'list', 'set_status', 'score', 'call', 'video_decision', 'approve', 'matches', 'assign', 'set_gender', 'board', 'board_set', 'students', 'tutors', 'email_tutor_form'];
-const CSM_ACTIONS = ['csm_list', 'csm_pick', 'csm_add_client', 'csm_add_candidate', 'csm_update', 'csm_task', 'csm_log', 'csm_archive'];
+const CSM_ACTIONS = ['csm_list', 'csm_pick', 'csm_add_client', 'csm_add_candidate', 'csm_update', 'csm_task', 'csm_log', 'csm_archive', 'csm_activity'];
 const STATUSES = ['applied', 'dq', 'audition_pending', 'quiz_pending', 'quiz_failed', 'video_review', 'call_pending', 'approved', 'rejected'];
 
 export default async function handler(req, res) {
@@ -401,31 +401,49 @@ async function csm(env, action, b, who) {
   }
   if (action === 'csm_task') {
     const kind = b.owner_kind === 'candidate' ? 'candidate' : 'client';
-    const def = (kind === 'client' ? CLIENT_STEPS : CANDIDATE_STEPS).find(x => x.key === b.task_key);
+    const def = stepDef(kind, b.task_key);
     if (!def) throw new Error('Unknown step');
     const base = `owner_kind=eq.${kind}&owner_id=eq.${enc(b.owner_id)}&task_key=eq.${enc(def.key)}`;
     if (b.undo) { await sb(env, 'DELETE', `csm_tasks?${base}`, undefined, 'return=minimal'); return { ok: true }; }
-    const row = { owner_kind: kind, owner_id: b.owner_id, task_key: def.key, done_by: who, done_at: new Date().toISOString(), notes: clean(b.notes, 1500), skipped: !!b.skipped };
-    if (def.survey && !b.skipped) {
-      if (typeof b.ok !== 'boolean') throw new Error('Answer: did it all go well?');
-      const c = Number(b.confidence); if (!(c >= 1 && c <= 5)) throw new Error('Pick how confident you feel, 1 to 5');
-      row.ok = b.ok; row.confidence = c;
-    }
+    const row = { owner_kind: kind, owner_id: b.owner_id, task_key: def.key, done_by: who, done_at: new Date().toISOString(), skipped: !!b.skipped, details: {} };
+    if (!b.skipped) {
+      row.details = await takeDetails(env, def.fields, b.details);
+      if (def.survey) Object.assign(row, takeSurvey(b));
+    } else if (b.skip_reason) row.details = { skip_reason: clean(b.skip_reason, 500) };
     await sb(env, 'POST', 'csm_tasks?on_conflict=owner_kind,owner_id,task_key', row, 'resolution=merge-duplicates,return=minimal');
-    if (def.survey && !b.skipped) await flag(env, kind, b.owner_id, def.label, row, who);
+    // Matching a tutor sets the tutor on her list and on the portal student, same as Match Students.
+    if (kind === 'client' && def.key === 'tutor_matched' && row.details.tutor) {
+      const [c] = await sb(env, 'GET', `csm_clients?id=eq.${enc(b.owner_id)}&select=portal_student_id`);
+      await sb(env, 'PATCH', `csm_clients?id=eq.${enc(b.owner_id)}`, { tutor_id: row.details.tutor }, 'return=minimal');
+      if (c?.portal_student_id) await sb(env, 'PATCH', `students?id=eq.${c.portal_student_id}`, { tutor_id: row.details.tutor }, 'return=minimal');
+    }
+    await report(env, kind, b.owner_id, def.label, def.fields, row, who, b.skipped);
     return { ok: true };
   }
   if (action === 'csm_log') {
-    const kind = ['tutor_weekly', 'family_biweekly', 'meet', 'renewal'].includes(b.kind) ? b.kind : null;
-    if (!kind) throw new Error('Bad check-in type');
-    const row = { owner_kind: kind === 'tutor_weekly' ? 'tutor' : 'client', owner_id: b.owner_id, kind, done_by: who, notes: clean(b.notes, 1500) };
-    if (kind === 'meet') row.meet_hours = Number(b.meet_hours);
-    if (typeof b.ok !== 'boolean') throw new Error('Answer: did it all go well?');
-    const c = Number(b.confidence); if (!(c >= 1 && c <= 5)) throw new Error('Pick how confident you feel, 1 to 5');
-    row.ok = b.ok; row.confidence = c;
+    const def = LOG_KINDS[b.kind];
+    if (!def) throw new Error('Bad check-in type');
+    const row = { owner_kind: b.kind === 'tutor_weekly' ? 'tutor' : 'client', owner_id: b.owner_id, kind: b.kind, done_by: who };
+    if (b.kind === 'meet') row.meet_hours = Number(b.meet_hours);
+    row.details = await takeDetails(env, def.fields, b.details);
+    Object.assign(row, takeSurvey(b));
     await sb(env, 'POST', 'csm_log', row, 'return=minimal');
-    await flag(env, row.owner_kind, b.owner_id, kind.replace('_', ' ') + ' check-in', row, who);
+    await report(env, row.owner_kind, b.owner_id, def.label + (row.meet_hours ? ` at ${row.meet_hours} hours` : ''), def.fields, row, who);
     return { ok: true };
+  }
+  if (action === 'csm_activity') {
+    // Sahib's feed: every recorded step and check-in, newest first, word for word.
+    const [tasks, logs, clients, cands, tutors] = await Promise.all([
+      sb(env, 'GET', 'csm_tasks?select=*&order=done_at.desc&limit=200'),
+      sb(env, 'GET', 'csm_log?select=*&order=created_at.desc&limit=200'),
+      sb(env, 'GET', 'csm_clients?select=id,name'), sb(env, 'GET', 'csm_candidates?select=id,name'), sb(env, 'GET', 'tutors?select=id,name'),
+    ]);
+    const nm = { client: Object.fromEntries(clients.map(x => [x.id, x.name])), candidate: Object.fromEntries(cands.map(x => [x.id, x.name])), tutor: Object.fromEntries(tutors.map(x => [x.id, x.name])) };
+    const feed = [
+      ...tasks.map(t => { const d = stepDef(t.owner_kind, t.task_key); return { at: t.done_at, by: t.done_by, who: nm[t.owner_kind]?.[t.owner_id] || '', owner_kind: t.owner_kind, what: (d?.label || t.task_key) + (t.skipped ? ' (skipped)' : ''), fields: d?.fields || [], details: t.details || {}, ok: t.ok, confidence: t.confidence }; }),
+      ...logs.map(l => ({ at: l.created_at, by: l.done_by, who: nm[l.owner_kind]?.[l.owner_id] || '', owner_kind: l.owner_kind, what: (LOG_KINDS[l.kind]?.label || l.kind) + (l.meet_hours ? ` at ${l.meet_hours} hours` : ''), fields: LOG_KINDS[l.kind]?.fields || [], details: l.details || {}, ok: l.ok, confidence: l.confidence })),
+    ].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 200);
+    return { feed };
   }
   if (action === 'csm_archive') {
     const table = b.owner_kind === 'candidate' ? 'csm_candidates' : 'csm_clients';
@@ -436,13 +454,33 @@ async function csm(env, action, b, who) {
   }
 }
 
-// Tell Sahib right away when a survey comes back "not good" or low confidence.
-async function flag(env, kind, ownerId, what, row, who) {
-  if (row.ok !== false && !(row.confidence && row.confidence <= 2)) return;
+// Validate and keep only the fields a step defines. Required fields must be filled.
+async function takeDetails(env, fields, given) {
+  const out = {}; given = given || {};
+  for (const f of fields) {
+    let v = String(given[f.k] ?? '').trim().slice(0, 4000);
+    if (f.req && !v) throw new Error(`Fill in: ${f.label}`);
+    if (!v) continue;
+    if (f.type === 'select' && !f.options.includes(v)) throw new Error(`Pick one: ${f.label}`);
+    out[f.k] = v;
+    if (f.type === 'tutor') { const t = (await sb(env, 'GET', `tutors?id=eq.${enc(v)}&select=name`))?.[0]; if (!t) throw new Error('Pick a tutor from the list'); out[f.k + '_name'] = t.name; }
+  }
+  return out;
+}
+function takeSurvey(b) {
+  if (typeof b.ok !== 'boolean') throw new Error('Answer the yes or no question at the bottom');
+  const c = Number(b.confidence); if (!(c >= 1 && c <= 5)) throw new Error('Pick how confident you feel, 1 to 5');
+  return { ok: b.ok, confidence: c };
+}
+// Every recorded step emails Sahib the full answers. A No or confidence of 2 or less is flagged in the subject.
+async function report(env, kind, ownerId, what, fields, row, who, skipped) {
   try {
     const table = { client: 'csm_clients', candidate: 'csm_candidates', tutor: 'tutors' }[kind];
     const name = (await sb(env, 'GET', `${table}?id=eq.${enc(ownerId)}&select=name`))?.[0]?.name || '';
-    await sendMail({ to: ADMIN_EMAIL, subject: `CSM flag: ${what} (${name})`,
-      html: `<p>${esc(who)} logged <b>${esc(what)}</b> for <b>${esc(name)}</b>.</p><p>Went well: <b>${row.ok === false ? 'No' : 'Yes'}</b> · Confidence: <b>${esc(row.confidence ?? 'n/a')}/5</b></p><p>${esc(row.notes || '')}</p>` });
-  } catch (e) { console.error('[csm] flag mail', e.message); }
+    const bad = row.ok === false || (row.confidence && row.confidence <= 2);
+    const rows = fields.filter(f => row.details?.[f.k]).map(f => `<tr><td style="padding:4px 10px 4px 0;color:#666;vertical-align:top"><b>${esc(f.label)}</b></td><td style="padding:4px 0">${esc(f.type === 'tutor' ? row.details[f.k + '_name'] : row.details[f.k]).replace(/\n/g, '<br>')}</td></tr>`).join('');
+    const sv = row.confidence ? `<p>Did it go well: <b>${row.ok ? 'Yes' : 'No'}</b> · Confidence: <b>${row.confidence}/5</b></p>` : '';
+    await sendMail({ to: ADMIN_EMAIL, subject: `${bad ? 'FLAG: ' : ''}CSM ${skipped ? 'skipped' : 'done'}: ${what.slice(0, 70)} (${name})`,
+      html: `<p><b>${esc(who)}</b> ${skipped ? 'skipped' : 'completed'}: <b>${esc(what)}</b><br>For: <b>${esc(name)}</b></p><table style="font-size:14px;border-collapse:collapse">${rows}</table>${sv}` });
+  } catch (e) { console.error('[csm] report mail', e.message); }
 }
