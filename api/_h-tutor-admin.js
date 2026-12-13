@@ -3,11 +3,11 @@
 // Never deletes rows. Never edits existing tutors; only new tutors created via approve carry a cap.
 import { RUBRIC, rubricSummary, qualifiedSubjects, HOURS_PER_STUDENT, scoreMatch, slotsLeft } from './_tutor-rules.js';
 import { sb, sbEnv, cors, sendMail, esc, ADMIN_EMAIL } from './_sb.js';
-import { computeCsm, STEPS } from './_csm.js';
+import { computeCsm, CLIENT_STEPS, CANDIDATE_STEPS } from './_csm.js';
 
 const HUB_URL = 'https://gamma.app/docs/Northstar-Tutor-Hub-Your-Complete-Onboarding-Guide-vmvwl4l8iyxyg9s';
 const MANAGER_ACTIONS = ['login', 'list', 'set_status', 'score', 'call', 'video_decision', 'approve', 'matches', 'assign', 'set_gender', 'board', 'board_set', 'students', 'tutors', 'email_tutor_form'];
-const CSM_ACTIONS = ['csm_today', 'csm_student', 'csm_step', 'csm_checkin', 'csm_note'];
+const CSM_ACTIONS = ['csm_list', 'csm_pick', 'csm_add_client', 'csm_add_candidate', 'csm_update', 'csm_task', 'csm_log', 'csm_archive'];
 const STATUSES = ['applied', 'dq', 'audition_pending', 'quiz_pending', 'quiz_failed', 'video_review', 'call_pending', 'approved', 'rejected'];
 
 export default async function handler(req, res) {
@@ -318,21 +318,7 @@ async function emailTutorForm(env, b) {
 }
 
 
-// ---- CSM workspace: checklist, check-ins and notes. Never returns pay, billing or tutor rates. ----
-async function csmData(env) {
-  const [students, tutors, sessions, onboarding, homework, checklist, steps, checkins] = await Promise.all([
-    sb(env, 'GET', 'students?select=id,name,subjects,tutor_id,status,hours_total,hours_used,payment_status,payment_date,created_at&order=name'),
-    sb(env, 'GET', 'tutors?select=id,name'),
-    sbAll(env, 'sessions?select=student_id,session_date,duration_hours,approved&order=id'),
-    sb(env, 'GET', 'onboarding_responses?select=student_id,student_name'),
-    sb(env, 'GET', 'homework?select=student_id,title,status&title=ilike.*diagnostic*'),
-    sb(env, 'GET', 'student_checklist?select=*'),
-    sb(env, 'GET', 'csm_steps?select=*'),
-    sbAll(env, 'csm_checkins?select=*&order=created_at.desc,id'),
-  ]);
-  return { students, tutors, sessions, onboarding, homework, checklist, steps, checkins };
-}
-// PostgREST caps a response at 1000 rows by default, so page through.
+// ---- CSM workspace: short to-do lists for the few clients and tutor candidates she owns. Never returns pay or billing. ----
 async function sbAll(env, path) {
   const out = [];
   for (let off = 0; off < 50000; off += 1000) {
@@ -342,77 +328,120 @@ async function sbAll(env, path) {
   }
   return out;
 }
-const CSM_CUTOFF = () => process.env.CSM_CUTOFF || '2026-11-24';
-const CHECKIN_KINDS = ['family', 'tutor', 'milestone', 'renewal'];
-const MANUAL = Object.fromEntries(STEPS.filter(x => x.manual).map(x => [x.key, x]));
+const ids = rows => rows.map(r => r.portal_student_id).filter(Boolean);
+async function csmData(env) {
+  const [clients, candidates, tasks, logs, tutors] = await Promise.all([
+    sb(env, 'GET', 'csm_clients?select=*&order=created_at.desc'),
+    sb(env, 'GET', 'csm_candidates?select=*&order=created_at.desc'),
+    sb(env, 'GET', 'csm_tasks?select=*'),
+    sbAll(env, 'csm_log?select=*&order=created_at.desc,id'),
+    sb(env, 'GET', 'tutors?select=id,name'),
+  ]);
+  const linked = ids(clients.filter(c => !c.archived));
+  let students = [], sessions = [], onboarding = [];
+  if (linked.length) {
+    const inList = `in.(${linked.join(',')})`;
+    [students, sessions, onboarding] = await Promise.all([
+      sb(env, 'GET', `students?id=${inList}&select=id,name,subjects,tutor_id,hours_total,hours_used,timezone`),
+      sbAll(env, `sessions?student_id=${inList}&select=student_id,session_date,duration_hours,approved&order=id`),
+      sb(env, 'GET', `onboarding_responses?student_id=${inList}&select=student_id`),
+    ]);
+  }
+  return { clients, candidates, tasks, logs, students, sessions, onboarding, tutors };
+}
+const clean = (v, n = 300) => { const x = String(v ?? '').trim().slice(0, n); return x || null; };
 
 async function csm(env, action, b, who) {
-  if (action === 'csm_today') {
-    const r = computeCsm(await csmData(env), new Date(), CSM_CUTOFF());
-    return { due: r.due, tutorsDue: r.tutorsDue, counts: { students: r.students.length, newTrack: r.students.filter(x => x.track === 'new').length }, cutoff: r.cutoff };
-  }
-  if (action === 'csm_student') {
-    const id = String(b.student_id || '');
-    const r = computeCsm(await csmData(env), new Date(), CSM_CUTOFF());
-    const st = r.students.find(x => x.id === id);
-    if (!st) throw new Error('Student not found');
-    const [notes, checkins, intake] = await Promise.all([
-      sb(env, 'GET', `csm_notes?student_id=eq.${enc(id)}&select=id,body,author,created_at&order=created_at.desc&limit=50`),
-      sb(env, 'GET', `csm_checkins?student_id=eq.${enc(id)}&select=id,kind,milestone,ok,confidence,notes,done_by,created_at&order=created_at.desc&limit=30`),
-      mgrStudents(env).then(j => j.students.find(x => x.id === id)?.intake || null),
+  if (action === 'csm_list') return computeCsm(await csmData(env), new Date());
+  if (action === 'csm_pick') {
+    // Recent portal students she can pull in, prefilled. Hours are shown, pay never is.
+    const [students, tutors, existing, tAll] = await Promise.all([
+      sb(env, 'GET', 'students?status=eq.active&payment_status=eq.paid&select=id,name,subjects,tutor_id,hours_total,timezone,payment_date&order=payment_date.desc.nullslast&limit=40'),
+      sb(env, 'GET', 'tutors?select=id,name,subjects_can_teach,max_students&order=name'),
+      sb(env, 'GET', 'csm_clients?select=portal_student_id&portal_student_id=not.is.null'),
+      sb(env, 'GET', 'students?status=eq.active&select=tutor_id'),
     ]);
-    return { student: st, due: r.due.filter(d => d.student_id === id), notes, checkins, intake };
+    const have = new Set(existing.map(e => e.portal_student_id));
+    const load = {}; for (const s of tAll) if (s.tutor_id) load[s.tutor_id] = (load[s.tutor_id] || 0) + 1;
+    const ob = students.length ? await sb(env, 'GET', `onboarding_responses?student_id=in.(${students.map(s => s.id).join(',')})&select=student_id,parent1_name,parent1_phone,preferred_contact,preferred_days,preferred_times,scheduling_notes,timezone`) : [];
+    const obBy = Object.fromEntries(ob.map(o => [o.student_id, o]));
+    return {
+      students: students.filter(s => !have.has(s.id)).map(s => { const o = obBy[s.id] || {};
+        return { id: s.id, name: s.name, subject: (s.subjects || []).join(', '), hours_total: s.hours_total, tutor_id: s.tutor_id, timezone: o.timezone || s.timezone || null,
+          parent_name: o.parent1_name || null, contact: [o.parent1_phone, o.preferred_contact].filter(Boolean).join(' · ') || null,
+          availability: [Array.isArray(o.preferred_days) ? o.preferred_days.join(', ') : '', o.preferred_times, o.scheduling_notes].filter(Boolean).join(' | ') || null }; }),
+      tutors: tutors.map(t => ({ id: t.id, name: t.name, subjects: t.subjects_can_teach, active: load[t.id] || 0, max: t.max_students })),
+    };
   }
-  if (action === 'csm_step') {
-    const def = MANUAL[b.step_key];
-    if (!def) throw new Error('Unknown step');
-    const sid = String(b.student_id || '');
-    if (!sid) throw new Error('Missing student');
-    if (def.store === 'checklist') {
-      await sb(env, 'POST', 'student_checklist?on_conflict=student_id', { student_id: sid, [def.key]: b.undo ? false : true, updated_at: new Date().toISOString() }, 'resolution=merge-duplicates,return=minimal');
-      return { ok: true };
+  if (action === 'csm_add_client') {
+    const row = { name: clean(b.name, 120), parent_name: clean(b.parent_name, 120), contact: clean(b.contact, 200), subject: clean(b.subject, 200),
+      hours_total: Number(b.hours_total) > 0 ? Number(b.hours_total) : null, timezone: clean(b.timezone, 60), availability: clean(b.availability, 600), notes: clean(b.notes, 1500),
+      portal_student_id: b.portal_student_id || null, tutor_id: b.tutor_id || null, created_by: who };
+    if (!row.name) throw new Error('Add the student name');
+    const [r] = await sb(env, 'POST', 'csm_clients', row);
+    return { ok: true, id: r.id };
+  }
+  if (action === 'csm_add_candidate') {
+    const name = clean(b.name, 120); if (!name) throw new Error('Add the name');
+    const [r] = await sb(env, 'POST', 'csm_candidates', { name, email: clean(b.email, 200), phone: clean(b.phone, 60), source: clean(b.source, 120), notes: clean(b.notes, 1500), created_by: who });
+    return { ok: true, id: r.id };
+  }
+  if (action === 'csm_update') {
+    // Client details, tutor match, notes. A tutor match on a linked student also sets the portal tutor, same as Match Students.
+    const [c] = await sb(env, 'GET', `csm_clients?id=eq.${enc(b.id)}&select=*`);
+    if (!c) throw new Error('Client not found');
+    const patch = {};
+    for (const k of ['parent_name', 'contact', 'subject', 'timezone', 'availability', 'notes']) if (k in b) patch[k] = clean(b[k], k === 'notes' ? 1500 : 300);
+    if ('tutor_id' in b) {
+      patch.tutor_id = b.tutor_id || null;
+      if (b.tutor_id && c.portal_student_id) await sb(env, 'PATCH', `students?id=eq.${c.portal_student_id}`, { tutor_id: b.tutor_id }, 'return=minimal');
     }
-    if (b.undo) { await sb(env, 'DELETE', `csm_steps?student_id=eq.${enc(sid)}&step_key=eq.${enc(def.key)}`, undefined, 'return=minimal'); return { ok: true }; }
-    const row = { student_id: sid, step_key: def.key, done_by: who, done_at: new Date().toISOString(), notes: String(b.notes || '').slice(0, 1500) };
-    if (def.survey) {
-      if (typeof b.ok !== 'boolean') throw new Error('Answer: did it go well?');
-      const c = Number(b.confidence);
-      if (!(c >= 1 && c <= 5)) throw new Error('Pick a confidence from 1 to 5');
+    if (Object.keys(patch).length) await sb(env, 'PATCH', `csm_clients?id=eq.${enc(b.id)}`, patch, 'return=minimal');
+    return { ok: true };
+  }
+  if (action === 'csm_task') {
+    const kind = b.owner_kind === 'candidate' ? 'candidate' : 'client';
+    const def = (kind === 'client' ? CLIENT_STEPS : CANDIDATE_STEPS).find(x => x.key === b.task_key);
+    if (!def) throw new Error('Unknown step');
+    const base = `owner_kind=eq.${kind}&owner_id=eq.${enc(b.owner_id)}&task_key=eq.${enc(def.key)}`;
+    if (b.undo) { await sb(env, 'DELETE', `csm_tasks?${base}`, undefined, 'return=minimal'); return { ok: true }; }
+    const row = { owner_kind: kind, owner_id: b.owner_id, task_key: def.key, done_by: who, done_at: new Date().toISOString(), notes: clean(b.notes, 1500), skipped: !!b.skipped };
+    if (def.survey && !b.skipped) {
+      if (typeof b.ok !== 'boolean') throw new Error('Answer: did it all go well?');
+      const c = Number(b.confidence); if (!(c >= 1 && c <= 5)) throw new Error('Pick how confident you feel, 1 to 5');
       row.ok = b.ok; row.confidence = c;
     }
-    await sb(env, 'POST', 'csm_steps?on_conflict=student_id,step_key', row, 'resolution=merge-duplicates,return=minimal');
-    if (def.survey) await flag(env, sid, def.label, row, who);
+    await sb(env, 'POST', 'csm_tasks?on_conflict=owner_kind,owner_id,task_key', row, 'resolution=merge-duplicates,return=minimal');
+    if (def.survey && !b.skipped) await flag(env, kind, b.owner_id, def.label, row, who);
     return { ok: true };
   }
-  if (action === 'csm_checkin') {
-    if (!CHECKIN_KINDS.includes(b.kind)) throw new Error('Bad kind');
-    const row = { kind: b.kind, done_by: who, notes: String(b.notes || '').slice(0, 1500) };
-    if (b.kind === 'tutor') { if (!b.tutor_id) throw new Error('Missing tutor'); row.tutor_id = b.tutor_id; }
-    else { if (!b.student_id) throw new Error('Missing student'); row.student_id = b.student_id; }
-    if (b.kind === 'milestone') row.milestone = String(b.milestone || '');
-    if (typeof b.ok === 'boolean') row.ok = b.ok;
-    const c = Number(b.confidence); if (c >= 1 && c <= 5) row.confidence = c;
-    if (typeof row.ok !== 'boolean' || !row.confidence) throw new Error('Answer the two survey questions first');
-    await sb(env, 'POST', 'csm_checkins', row, 'return=minimal');
-    await flag(env, row.student_id, b.kind + ' check-in', row, who, row.tutor_id);
+  if (action === 'csm_log') {
+    const kind = ['tutor_weekly', 'family_biweekly', 'meet', 'renewal'].includes(b.kind) ? b.kind : null;
+    if (!kind) throw new Error('Bad check-in type');
+    const row = { owner_kind: kind === 'tutor_weekly' ? 'tutor' : 'client', owner_id: b.owner_id, kind, done_by: who, notes: clean(b.notes, 1500) };
+    if (kind === 'meet') row.meet_hours = Number(b.meet_hours);
+    if (typeof b.ok !== 'boolean') throw new Error('Answer: did it all go well?');
+    const c = Number(b.confidence); if (!(c >= 1 && c <= 5)) throw new Error('Pick how confident you feel, 1 to 5');
+    row.ok = b.ok; row.confidence = c;
+    await sb(env, 'POST', 'csm_log', row, 'return=minimal');
+    await flag(env, row.owner_kind, b.owner_id, kind.replace('_', ' ') + ' check-in', row, who);
     return { ok: true };
   }
-  if (action === 'csm_note') {
-    const body = String(b.body || '').trim().slice(0, 2000);
-    if (!body) throw new Error('Write a note');
-    if (!b.student_id && !b.tutor_id) throw new Error('Missing student or tutor');
-    await sb(env, 'POST', 'csm_notes', { student_id: b.student_id || null, tutor_id: b.tutor_id || null, body, author: who }, 'return=minimal');
+  if (action === 'csm_archive') {
+    const table = b.owner_kind === 'candidate' ? 'csm_candidates' : 'csm_clients';
+    const patch = { archived: true };
+    if (table === 'csm_candidates' && b.reason) patch.notes = clean(`Rejected: ${b.reason}`, 1500);
+    await sb(env, 'PATCH', `${table}?id=eq.${enc(b.id)}`, patch, 'return=minimal');
     return { ok: true };
   }
 }
 
-// Tell Sahib right away when a CSM survey comes back "not good" or low confidence.
-async function flag(env, studentId, what, row, who, tutorId) {
+// Tell Sahib right away when a survey comes back "not good" or low confidence.
+async function flag(env, kind, ownerId, what, row, who) {
   if (row.ok !== false && !(row.confidence && row.confidence <= 2)) return;
   try {
-    let name = '';
-    if (studentId) name = (await sb(env, 'GET', `students?id=eq.${enc(studentId)}&select=name`))?.[0]?.name || '';
-    else if (tutorId) name = (await sb(env, 'GET', `tutors?id=eq.${enc(tutorId)}&select=name`))?.[0]?.name || '';
+    const table = { client: 'csm_clients', candidate: 'csm_candidates', tutor: 'tutors' }[kind];
+    const name = (await sb(env, 'GET', `${table}?id=eq.${enc(ownerId)}&select=name`))?.[0]?.name || '';
     await sendMail({ to: ADMIN_EMAIL, subject: `CSM flag: ${what} (${name})`,
       html: `<p>${esc(who)} logged <b>${esc(what)}</b> for <b>${esc(name)}</b>.</p><p>Went well: <b>${row.ok === false ? 'No' : 'Yes'}</b> · Confidence: <b>${esc(row.confidence ?? 'n/a')}/5</b></p><p>${esc(row.notes || '')}</p>` });
   } catch (e) { console.error('[csm] flag mail', e.message); }

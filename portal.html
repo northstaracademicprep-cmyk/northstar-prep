@@ -1598,13 +1598,13 @@ async function bootStaffPortal(staffRole, name) {
   const shell = document.getElementById('adminShell');
   shell.style.display = 'block';
   // Staff see only their own sections. Everything else in the admin sidebar is hidden.
-  const keep = staffRole === 'csm' ? ['csm-today','csm-students','mgr-tutors','tutor-pipeline','match-students','status-board'] : ['mgr-tutors','tutor-pipeline','match-students','status-board'];
+  const keep = staffRole === 'csm' ? ['csm-today','csm-students','csm-tutors','mgr-tutors','tutor-pipeline'] : ['mgr-tutors','tutor-pipeline','match-students','status-board'];
   shell.querySelectorAll('.adm-nav-item, .adm-nav-label').forEach(n => {
     const show = n.classList.contains('staff-nav') && (n.classList.contains('adm-nav-label') ? staffRole === 'csm' : keep.includes(n.dataset.id));
     n.style.display = show ? '' : 'none';
   });
   const sub = shell.querySelector('.adm-sidebar-sub'); if (sub) sub.textContent = name || '';
-  const ttl = shell.querySelector('.adm-sidebar-title'); if (ttl) ttl.textContent = staffRole === 'csm' ? 'Customer Success' : 'Team Portal';
+  const ttl = shell.querySelector('.adm-sidebar-title'); if (ttl) ttl.textContent = staffRole === 'csm' ? 'Student Success' : 'Team Portal';
   showAdminSection(staffRole === 'csm' ? 'csm-today' : 'tutor-pipeline');
 }
 
@@ -14544,7 +14544,7 @@ function showAdminSection(id) {
   if (id !== 'adm-messages' && _activeMsgCtx) _unsubscribeMessages();
   document.querySelectorAll('.adm-nav-item').forEach(n => n.classList.toggle('active', n.dataset.id === id));
   document.getElementById('admTopbarTitle').textContent =
-    {'csm-today':'Today', 'csm-students':'Student Files', 'mgr-tutors':'Tutors', approvals:'Pending Approvals', enrollments:'Enrollment Requests', students:'My Students', tutors:'My Tutors', billing:'Hours & Billing', 'tutor-mgmt':'Tutor Management', 'tutor-pipeline':'Tutor Hiring', 'match-students':'Match Students', 'status-board':'Student Status', 'staff-access':'Staff Access', review:'Review Queue', 'seed-bank':'Seed Bank', 'weekly-reports':'Weekly Reports', 'adm-messages':'Messages', calendar:'Calendar', 'office-hours':'Office Hours'}[id] || id;
+    {'csm-today':'To Do', 'csm-students':'Students', 'csm-tutors':'Tutor Hiring', 'mgr-tutors':'Tutor Directory', approvals:'Pending Approvals', enrollments:'Enrollment Requests', students:'My Students', tutors:'My Tutors', billing:'Hours & Billing', 'tutor-mgmt':'Tutor Management', 'tutor-pipeline':'Tutor Hiring', 'match-students':'Match Students', 'status-board':'Student Status', 'staff-access':'Staff Access', review:'Review Queue', 'seed-bank':'Seed Bank', 'weekly-reports':'Weekly Reports', 'adm-messages':'Messages', calendar:'Calendar', 'office-hours':'Office Hours'}[id] || id;
   // Full-bleed layout for messages, restore padding for other sections
   const admContent = document.querySelector('.adm-content');
   if (admContent) admContent.style.padding = id === 'adm-messages' ? '0' : '';
@@ -14557,8 +14557,9 @@ function showAdminSection(id) {
   else if (id === 'tutors')       buildAdminTutors();
   else if (id === 'billing')      buildAdminBilling();
   else if (id === 'tutor-mgmt')   buildAdminTutorMgmt();
-  else if (id === 'csm-today')    buildCsmToday();
-  else if (id === 'csm-students') buildCsmStudents();
+  else if (id === 'csm-today')    buildCsmTodo();
+  else if (id === 'csm-students') { window._csmOpenId = null; buildCsmStudents(); }
+  else if (id === 'csm-tutors')   { window._csmOpenId = null; buildCsmTutors(); }
   else if (id === 'mgr-tutors')   buildMgrTutors();
   else if (id === 'tutor-pipeline') buildAdminTutorPipeline();
   else if (id === 'match-students') buildAdminMatchStudents();
@@ -16652,11 +16653,12 @@ async function loadAdminConvo(studentId, studentName) {
         <div class="adm-sidebar-sub">NAP-ADMIN</div>
       </div>
       <nav class="adm-nav">
-        <div class="adm-nav-label staff-nav" style="display:none">Customer Success</div>
-        <div class="adm-nav-item staff-nav" style="display:none" data-id="csm-today" onclick="showAdminSection('csm-today')"><span class="adm-nav-icon">📌</span> Today</div>
-        <div class="adm-nav-item staff-nav" style="display:none" data-id="csm-students" onclick="showAdminSection('csm-students')"><span class="adm-nav-icon">🎓</span> Student Files</div>
-        <div class="adm-nav-item staff-nav" style="display:none" data-id="mgr-tutors" onclick="showAdminSection('mgr-tutors')"><span class="adm-nav-icon">👨‍🏫</span> Tutors</div>
-        <div class="adm-nav-item staff-nav" style="display:none" data-id="tutor-pipeline" onclick="showAdminSection('tutor-pipeline')"><span class="adm-nav-icon">🧭</span> Tutor Hiring</div>
+        <div class="adm-nav-label staff-nav" style="display:none">Student Success</div>
+        <div class="adm-nav-item staff-nav" style="display:none" data-id="csm-today" onclick="showAdminSection('csm-today')"><span class="adm-nav-icon">📌</span> To Do</div>
+        <div class="adm-nav-item staff-nav" style="display:none" data-id="csm-students" onclick="showAdminSection('csm-students')"><span class="adm-nav-icon">🎓</span> Students</div>
+        <div class="adm-nav-item staff-nav" style="display:none" data-id="csm-tutors" onclick="showAdminSection('csm-tutors')"><span class="adm-nav-icon">🧑‍🏫</span> Tutor Hiring</div>
+        <div class="adm-nav-item staff-nav" style="display:none" data-id="mgr-tutors" onclick="showAdminSection('mgr-tutors')"><span class="adm-nav-icon">👨‍🏫</span> Tutor Directory</div>
+        <div class="adm-nav-item staff-nav" style="display:none" data-id="tutor-pipeline" onclick="showAdminSection('tutor-pipeline')"><span class="adm-nav-icon">🧭</span> Ad Applicants</div>
         <div class="adm-nav-item staff-nav" style="display:none" data-id="match-students" onclick="showAdminSection('match-students')"><span class="adm-nav-icon">🤝</span> Match Students</div>
         <div class="adm-nav-item staff-nav" style="display:none" data-id="status-board" onclick="showAdminSection('status-board')"><span class="adm-nav-icon">✅</span> Student Status</div>
         <div class="adm-nav-label">Actions</div>
