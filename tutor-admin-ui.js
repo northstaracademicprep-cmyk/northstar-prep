@@ -211,52 +211,71 @@ async function buildMgrTutors() {
 }
 
 
-/* ── CSM workspace: plain to-do lists ── */
-const _csmBtn = 'background:#0f2044;color:#fff;border:none;border-radius:7px;font-size:.76rem;font-weight:700;padding:.4rem .9rem;cursor:pointer';
+/* ── CSM workspace: full checklists. Every box opens a form and every answer is recorded and emailed to Sahib. ── */
+const _csmBtn = 'background:#0f2044;color:#fff;border:none;border-radius:7px;font-size:.76rem;font-weight:700;padding:.45rem 1rem;cursor:pointer';
 const _csmGhost = 'background:#f1f5f9;border:1px solid #e2e8f0;border-radius:7px;font-size:.74rem;padding:.3rem .7rem;cursor:pointer';
 const _csmIn = 'width:100%;box-sizing:border-box;padding:.45rem .6rem;border:1.5px solid #e5e7eb;border-radius:8px;font-family:inherit;font-size:.8rem;margin-top:.25rem';
 const _csmEsc = _tpEsc;
-function _csmSurvey(prefix, ask) {
-  return `<div style="margin-top:.6rem;padding:.7rem;background:#f8fafc;border:1px solid #e5e7eb;border-radius:8px">
-    <div style="font-size:.78rem;font-weight:700;margin-bottom:.3rem">${ask||'Did it all go well?'}</div>
-    <label style="margin-right:1rem;font-size:.8rem"><input type="radio" name="${prefix}-ok" value="1"> Yes</label><label style="font-size:.8rem"><input type="radio" name="${prefix}-ok" value="0"> No</label>
-    <div style="font-size:.78rem;font-weight:700;margin:.5rem 0 .3rem">How confident do you feel? (1 low, 5 high)</div>
-    ${[1,2,3,4,5].map(n=>`<label style="margin-right:.8rem;font-size:.8rem"><input type="radio" name="${prefix}-cf" value="${n}"> ${n}</label>`).join('')}
-    <textarea id="${prefix}-notes" rows="3" placeholder="What was said, any concerns, next action" style="${_csmIn}"></textarea></div>`;
-}
-function _csmRead(prefix) {
-  const ok = document.querySelector(`input[name="${prefix}-ok"]:checked`), cf = document.querySelector(`input[name="${prefix}-cf"]:checked`);
-  return { ok: ok ? ok.value === '1' : undefined, confidence: cf ? Number(cf.value) : undefined, notes: document.getElementById(prefix + '-notes')?.value || '' };
-}
-async function _csmApi(body, after) { try { const j = await tutorAdminApi(body); if (after) after(j); return j; } catch (e) { alert(e.message); } }
-let _csmView = 'todo';
-function _csmReload() { ({todo:buildCsmTodo, students:buildCsmStudents, tutors:buildCsmTutors}[_csmView] || buildCsmTodo)(); }
 const _chip = (t, bad) => `<span class="adm-stat-chip" style="background:${bad?'#fef2f2;color:#991b1b':'#ecfdf5;color:#065f46'}">${t}</span>`;
+let _csmView = 'todo', _csmForms = {}, _csmTutors = [];
+function _csmReload() { ({todo:buildCsmTodo, students:buildCsmStudents, tutors:buildCsmTutors}[_csmView] || buildCsmTodo)(); }
+async function _csmApi(body, after) { try { const j = await tutorAdminApi(body); if (after) after(j); return j; } catch (e) { alert(e.message); } }
+async function _csmLoadTutors() { if (_csmTutors.length) return; try { _csmTutors = (await tutorAdminApi({action:'csm_pick'})).tutors; } catch (e) {} }
 
-/* To do: everything she needs to act on, oldest first */
+/* One form for every step and check-in. spec = {fields, survey(ask text or ''), canSkip} */
+function _csmFormHtml(id, spec) {
+  const f = spec.fields.map(x => {
+    const lab = `<div style="font-size:.78rem;font-weight:700;margin-top:.6rem">${_csmEsc(x.label)}${x.req?' <span style="color:#b91c1c">*</span>':''}</div>`;
+    const dom = `id="${id}-${x.k}"`;
+    if (x.type === 'textarea') return lab + `<textarea ${dom} rows="3" style="${_csmIn}"></textarea>`;
+    if (x.type === 'select') return lab + `<select ${dom} style="${_csmIn}"><option value="">Choose</option>${x.options.map(o=>`<option>${_csmEsc(o)}</option>`).join('')}</select>`;
+    if (x.type === 'tutor') return lab + `<select ${dom} style="${_csmIn}"><option value="">Choose a tutor</option>${_csmTutors.map(t=>`<option value="${t.id}">${_csmEsc(t.name)} · ${t.active} student${t.active===1?'':'s'}${(t.subjects||[]).length?' · '+_csmEsc(t.subjects.slice(0,4).join(', ')):''}</option>`).join('')}</select>`;
+    return lab + `<input ${dom} style="${_csmIn}">`;
+  }).join('');
+  const sv = spec.survey ? `<div style="margin-top:.8rem;padding:.7rem;background:#f8fafc;border:1px solid #e5e7eb;border-radius:8px">
+    <div style="font-size:.78rem;font-weight:700">${_csmEsc(spec.survey)} <span style="color:#b91c1c">*</span></div>
+    <label style="margin-right:1rem;font-size:.8rem"><input type="radio" name="${id}-ok" value="1"> Yes</label><label style="font-size:.8rem"><input type="radio" name="${id}-ok" value="0"> No</label>
+    <div style="font-size:.78rem;font-weight:700;margin:.5rem 0 .3rem">How confident do you feel? (1 low, 5 high) <span style="color:#b91c1c">*</span></div>
+    ${[1,2,3,4,5].map(n=>`<label style="margin-right:.8rem;font-size:.8rem"><input type="radio" name="${id}-cf" value="${n}"> ${n}</label>`).join('')}</div>` : '';
+  return `<div style="margin-top:.5rem;padding:.8rem;background:#fff;border:1.5px solid #c9a03a;border-radius:10px">${f}${sv}
+    <div style="margin-top:.8rem;display:flex;gap:.5rem;flex-wrap:wrap"><button style="${_csmBtn}" onclick="csmFormSave('${id}')">Save and check off</button><button style="${_csmGhost}" onclick="csmFormClose('${id}')">Cancel</button>${spec.canSkip?`<button style="${_csmGhost}" onclick="csmFormSkip('${id}')">Skip this step</button>`:''}</div>
+    <div style="font-size:.7rem;color:#64748b;margin-top:.4rem">Saving sends everything you wrote to Sahib.</div></div>`;
+}
+async function csmFormOpen(id, spec, save) {
+  _csmForms[id] = { spec, save };
+  if (spec.fields.some(x => x.type === 'tutor')) await _csmLoadTutors();
+  const box = document.getElementById('f-' + id); if (!box) return;
+  box.innerHTML = _csmFormHtml(id, spec);
+}
+function csmFormClose(id) { const b = document.getElementById('f-' + id); if (b) b.innerHTML = ''; }
+function _csmCollect(id) {
+  const { spec } = _csmForms[id], details = {};
+  for (const x of spec.fields) details[x.k] = (document.getElementById(`${id}-${x.k}`)?.value || '').trim();
+  const o = { details };
+  if (spec.survey) { const ok = document.querySelector(`input[name="${id}-ok"]:checked`), cf = document.querySelector(`input[name="${id}-cf"]:checked`); o.ok = ok ? ok.value === '1' : undefined; o.confidence = cf ? Number(cf.value) : undefined; }
+  return o;
+}
+function csmFormSave(id) { _csmApi({..._csmForms[id].save, ..._csmCollect(id)}, () => _csmReload()); }
+function csmFormSkip(id) { const r = window.prompt('Why are you skipping this step?'); if (r === null) return; _csmApi({..._csmForms[id].save, skipped:true, skip_reason:r}, () => _csmReload()); }
+function _csmShow(spec, details) {
+  return spec.fields.filter(x => details && details[x.k]).map(x => `<div style="font-size:.76rem;color:#374151;margin-top:.15rem"><b>${_csmEsc(x.label)}:</b> ${_csmEsc(x.type==='tutor'?(details[x.k+'_name']||''):details[x.k])}</div>`).join('');
+}
+
+/* To do */
 async function buildCsmTodo() {
   _csmView = 'todo';
   const body = document.getElementById('admBody');
   let j; try { j = await tutorAdminApi({action:'csm_list'}); } catch (e) { body.innerHTML = `<div class="adm-error">${_csmEsc(e.message)}</div>`; return; }
-  const items = j.todo;
-  body.innerHTML = `<div class="adm-section-header">${items.length ? items.length + ' to do' : 'All caught up'}. Add a new student or a tutor candidate on the Students and Tutor Hiring tabs.</div>
-    <div class="adm-list">${items.map((d,i)=>`<div class="adm-card"><div class="adm-card-top"><div class="adm-card-info">
-      <div class="adm-card-name">${_csmEsc(d.name)}</div><div class="adm-card-meta">${_csmEsc(d.label)}${d.left>1?` · ${d.left} steps left`:''}</div></div>
-      <div style="display:flex;gap:.4rem;align-items:center">${d.overdue_days>0?_chip(d.overdue_days+'d','1'):''}<button style="${_csmBtn}" onclick="csmTodoOpen(${i})">${d.survey?'Check in':'Done'}</button></div></div><div id="csmI-${i}"></div></div>`).join('') || '<div style="padding:1.5rem;color:#64748b">Nothing due.</div>'}</div>`;
-  window._csmItems = items;
+  window._csmItems = j.todo;
+  body.innerHTML = `<div class="adm-section-header">${j.todo.length ? j.todo.length + ' to do' : 'All caught up'}. Tap a box to fill it in and check it off. Everything you write is saved and sent to Sahib.</div>
+    <div class="adm-list">${j.todo.map((d,i)=>`<div class="adm-card"><div style="display:flex;gap:.7rem;align-items:flex-start"><div onclick="csmTodoOpen(${i})" style="width:22px;height:22px;border:2px solid #0f2044;border-radius:5px;flex:none;cursor:pointer;margin-top:.1rem"></div>
+      <div style="flex:1;min-width:0"><div class="adm-card-name">${_csmEsc(d.name)} ${d.overdue_days>0?_chip(d.overdue_days+'d late',1):''}</div><div class="adm-card-meta">${_csmEsc(d.label)}${d.left>1?` · ${d.left} steps left`:''}</div><div id="f-i${i}"></div></div></div></div>`).join('') || '<div style="padding:1.5rem;color:#64748b">Nothing due.</div>'}</div>`;
 }
 function csmTodoOpen(i) {
-  const d = window._csmItems[i], box = document.getElementById('csmI-' + i);
-  if (!d.survey) { csmTodoSave(i); return; }
-  box.innerHTML = _csmSurvey('t' + i) + `<div style="margin-top:.5rem"><button style="${_csmBtn}" onclick="csmTodoSave(${i})">Save</button></div>`;
-}
-function csmTodoSave(i) {
-  const d = window._csmItems[i], r = d.survey ? _csmRead('t' + i) : {};
-  const logKinds = ['tutor_weekly','family_biweekly','meet','renewal'];
-  const call = logKinds.includes(d.key)
-    ? {action:'csm_log', kind:d.key, owner_id:d.owner_id, meet_hours:d.meet_hours, ...r}
-    : {action:'csm_task', owner_kind:d.owner_kind, owner_id:d.owner_id, task_key:d.key, ...r};
-  _csmApi(call, _csmReload);
+  const d = window._csmItems[i];
+  const recurring = ['family_biweekly','meet','renewal','tutor_weekly'].includes(d.key);
+  const save = recurring ? {action:'csm_log', kind:d.key, owner_id:d.owner_id, meet_hours:d.meet_hours} : {action:'csm_task', owner_kind:d.owner_kind, owner_id:d.owner_id, task_key:d.key};
+  csmFormOpen('i' + i, {fields:d.fields, survey:d.ask || (d.survey ? 'Did it all go well?' : ''), canSkip:d.canSkip}, save);
 }
 
 /* Students */
@@ -264,52 +283,47 @@ async function buildCsmStudents() {
   _csmView = 'students';
   const body = document.getElementById('admBody');
   let j, p; try { [j, p] = await Promise.all([tutorAdminApi({action:'csm_list'}), tutorAdminApi({action:'csm_pick'})]); } catch (e) { body.innerHTML = `<div class="adm-error">${_csmEsc(e.message)}</div>`; return; }
-  window._csmClients = j.clients; window._csmPick = p;
+  window._csmPick = p; _csmTutors = p.tutors; window._csmCl = {}; j.clients.forEach(c => window._csmCl[c.id] = c);
   const open = window._csmOpenId;
   body.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.8rem"><div class="adm-section-header" style="margin:0">${j.clients.length} student${j.clients.length===1?'':'s'}</div><button style="${_csmBtn}" onclick="csmAddClientForm()">+ Add student</button></div>
     <div id="csmAdd"></div><div class="adm-list">${j.clients.map(c => csmClientCard(c, open === c.id)).join('') || '<div style="padding:1.5rem;color:#64748b">No students yet. Tap Add student when a new family closes.</div>'}</div>`;
 }
+function _csmStepRow(kind, id, r) {
+  const rec = r.record;
+  const box = r.done ? '<div style="width:22px;height:22px;border-radius:5px;background:#065f46;color:#fff;text-align:center;line-height:22px;flex:none;font-size:.85rem">✓</div>'
+    : r.skipped ? '<div style="width:22px;height:22px;border-radius:5px;background:#94a3b8;color:#fff;text-align:center;line-height:22px;flex:none;font-size:.8rem">–</div>'
+    : r.ready ? `<div onclick="csmStepOpen('${kind}','${id}','${r.key}')" style="width:22px;height:22px;border:2px solid #0f2044;border-radius:5px;flex:none;cursor:pointer"></div>`
+    : '<div style="width:22px;height:22px;border:2px dashed #cbd5e1;border-radius:5px;flex:none"></div>';
+  const meta = r.done ? `<div style="font-size:.7rem;color:#065f46;margin-top:.2rem">Done by ${_csmEsc(rec?.by||'')} on ${rec?.at?new Date(rec.at).toLocaleString():''}${rec&&rec.confidence?` · ${rec.ok===false?'not good':'good'} · confidence ${rec.confidence}/5`:''} <a href="#" style="color:#64748b" onclick="csmUndo('${kind}','${id}','${r.key}');return false">undo</a></div>${_csmShow({fields:r.fields}, rec?.details)}`
+    : r.skipped ? `<div style="font-size:.72rem;color:#64748b">Skipped${rec?.details?.skip_reason?': '+_csmEsc(rec.details.skip_reason):''} <a href="#" style="color:#64748b" onclick="csmUndo('${kind}','${id}','${r.key}');return false">undo</a></div>`
+    : !r.ready ? '<div style="font-size:.72rem;color:#94a3b8">Not yet</div>' : (r.hint ? `<div style="font-size:.72rem;color:#b45309">${_csmEsc(r.hint)}</div>` : '');
+  return `<div style="padding:.6rem 0;border-top:1px solid #eef2f7"><div style="display:flex;gap:.7rem;align-items:flex-start">${box}<div style="flex:1;min-width:0;font-size:.82rem">${_csmEsc(r.label)}${meta}<div id="f-${kind}${id}${r.key}"></div></div></div></div>`;
+}
+function csmStepOpen(kind, id, key) {
+  const src = kind === 'client' ? window._csmCl[id] : window._csmCa[id];
+  const r = src.steps.find(x => x.key === key);
+  csmFormOpen(kind + id + key, {fields:r.fields, survey:r.ask || '', canSkip:r.canSkip}, {action:'csm_task', owner_kind:kind, owner_id:id, task_key:key});
+}
 function csmClientCard(c, isOpen) {
-  const h = c.hours, left = c.steps.filter(r => !r.done && !r.skipped && !['testimonial','upsell'].includes(r.key)).length;
-  const steps = c.steps.map(r => {
-    const rec = r.record;
-    const right = r.done ? `<span style="color:#065f46;font-weight:700;font-size:.74rem">${r.auto?'Done (portal)':'Done'}${rec&&rec.confidence?` · ${rec.ok===false?'not good':'good'} · ${rec.confidence}/5`:''}</span>${!r.auto?` <a href="#" style="font-size:.7rem;color:#64748b" onclick="csmUndo('client','${c.id}','${r.key}');return false">undo</a>`:''}`
-      : r.skipped ? `<span style="color:#64748b;font-size:.74rem">Skipped</span> <a href="#" style="font-size:.7rem;color:#64748b" onclick="csmUndo('client','${c.id}','${r.key}');return false">undo</a>`
-      : !r.ready ? '<span style="color:#94a3b8;font-size:.74rem">Not yet</span>'
-      : `<span style="display:flex;gap:.3rem"><button style="${_csmGhost}" onclick="csmStepOpen('client','${c.id}','${r.key}',${r.survey})">${r.survey?'Check in':'Mark done'}</button>${r.canSkip?`<button style="${_csmGhost}" onclick="csmSkip('client','${c.id}','${r.key}')">Skip</button>`:''}</span>`;
-    return `<div style="padding:.5rem 0;border-top:1px solid #eef2f7"><div style="display:flex;justify-content:space-between;gap:.6rem;align-items:center;font-size:.8rem"><span>${r.done?'✅':r.skipped?'➖':'⬜'} ${_csmEsc(r.label)}</span><span style="white-space:nowrap">${right}</span></div><div id="csmS-${c.id}-${r.key}"></div></div>`;
-  }).join('');
-  const tutorOpts = '<option value="">Choose tutor</option>' + (window._csmPick?.tutors||[]).map(t => `<option value="${t.id}" ${t.id===c.tutor_id?'selected':''}>${_csmEsc(t.name)} (${t.active} student${t.active===1?'':'s'}${(t.subjects||[]).length?' · '+_csmEsc(t.subjects.slice(0,3).join(', ')):''})</option>`).join('');
+  const h = c.hours;
   return `<div class="adm-card"><div class="adm-card-top" style="cursor:pointer" onclick="csmToggle('${c.id}')"><div class="adm-card-info"><div class="adm-card-name">${_csmEsc(c.name)}</div>
       <div class="adm-card-meta">${_csmEsc(c.subject||'')} · Tutor: <b>${_csmEsc(c.tutor||'not matched')}</b>${h.remaining!=null?` · ${h.remaining} of ${h.total} hrs left`:h.total?` · ${h.total} hrs`:''}</div></div>
-      ${left?_chip(left+' steps left'):_chip('onboarded')}${h.remaining!=null&&h.remaining<=5?_chip('renewal',1):h.low?_chip('under 10 hrs',1):''}</div>
+      ${c.left?_chip(c.left+' steps left'):_chip('all done')}${h.remaining!=null&&h.remaining<=5?_chip('renewal',1):h.low?_chip('under 10 hrs',1):''}</div>
     <div id="csmD-${c.id}" style="display:${isOpen?'block':'none'};margin-top:.6rem">
       ${c.parent_name||c.contact?`<div style="font-size:.78rem;color:#374151"><b>Parent:</b> ${_csmEsc([c.parent_name,c.contact].filter(Boolean).join(' · '))}</div>`:''}
       ${c.availability?`<div style="font-size:.78rem;color:#374151"><b>Availability:</b> ${_csmEsc(c.availability)}</div>`:''}${c.timezone?`<div style="font-size:.78rem;color:#374151"><b>Time zone:</b> ${_csmEsc(c.timezone)}</div>`:''}
       ${c.meet_points.length?`<div style="font-size:.78rem;color:#374151;margin-top:.2rem"><b>Google Meet reviews at:</b> ${c.meet_points.map(p=>c.meets_done.some(g=>Math.abs(g-p)<.01)?'✅ '+p:p).join(' · ')} hrs</div>`:''}
-      <div style="margin-top:.5rem;font-weight:700;font-size:.8rem">Checklist</div>${steps}
-      <div style="margin-top:.8rem;font-weight:700;font-size:.8rem">Match tutor</div>
-      <select id="csmT-${c.id}" style="${_csmIn}" onchange="csmSetTutor('${c.id}')">${tutorOpts}</select>
-      <div style="margin-top:.6rem;font-weight:700;font-size:.8rem">Notes</div>
+      <div style="margin-top:.6rem;font-weight:700;font-size:.82rem">Checklist</div>${c.steps.map(r => _csmStepRow('client', c.id, r)).join('')}
+      ${c.history.length?`<div style="margin-top:.8rem;font-weight:700;font-size:.82rem">Check-ins</div>${c.history.map(l=>`<div style="font-size:.76rem;padding:.4rem 0;border-top:1px solid #eef2f7"><b>${_csmEsc(l.label||l.kind)}${l.meet_hours?' at '+l.meet_hours+' hrs':''}</b> · ${new Date(l.at).toLocaleString()} · ${_csmEsc(l.by||'')} · ${l.ok===false?'not good':'good'} · ${l.confidence||'-'}/5${_csmShow({fields:l.fields}, l.details)}</div>`).join('')}`:''}
+      <div style="margin-top:.8rem;font-weight:700;font-size:.82rem">Notes</div>
       <textarea id="csmN-${c.id}" rows="3" style="${_csmIn}">${_csmEsc(c.notes||'')}</textarea><button style="${_csmGhost};margin-top:.3rem" onclick="csmSaveNotes('${c.id}')">Save notes</button>
-      ${c.history.length?`<div style="margin-top:.8rem;font-weight:700;font-size:.8rem">Check-in history</div>${c.history.map(l=>`<div style="font-size:.76rem;padding:.25rem 0;border-top:1px solid #eef2f7">${_csmEsc(l.kind.replace('_',' '))}${l.meet_hours?' at '+l.meet_hours+' hrs':''} · ${new Date(l.at).toLocaleDateString()} · ${l.ok===false?'not good':'good'} · ${l.confidence||'-'}/5${l.notes?`<div style="color:#475569">${_csmEsc(l.notes)}</div>`:''}</div>`).join('')}`:''}
       <div style="margin-top:.8rem"><a href="#" style="font-size:.72rem;color:#991b1b" onclick="csmArchive('client','${c.id}');return false">Remove from my list</a></div>
     </div></div>`;
 }
 function csmToggle(id) { const el = document.getElementById('csmD-' + id); const show = el.style.display === 'none'; el.style.display = show ? 'block' : 'none'; window._csmOpenId = show ? id : null; }
-function csmStepOpen(kind, id, key, survey) {
-  if (!survey) { _csmApi({action:'csm_task', owner_kind:kind, owner_id:id, task_key:key}, () => { window._csmOpenId = id; _csmReload(); }); return; }
-  document.getElementById(`csmS-${id}-${key}`).innerHTML = _csmSurvey('s' + key + id) + `<div style="margin-top:.5rem"><button style="${_csmBtn}" onclick="csmStepSave('${kind}','${id}','${key}')">Save</button></div>`;
-}
-function csmStepSave(kind, id, key) { _csmApi({action:'csm_task', owner_kind:kind, owner_id:id, task_key:key, ..._csmRead('s' + key + id)}, () => { window._csmOpenId = id; _csmReload(); }); }
-function csmSkip(kind, id, key) { _csmApi({action:'csm_task', owner_kind:kind, owner_id:id, task_key:key, skipped:true}, () => { window._csmOpenId = id; _csmReload(); }); }
-function csmUndo(kind, id, key) { _csmApi({action:'csm_task', owner_kind:kind, owner_id:id, task_key:key, undo:true}, () => { window._csmOpenId = id; _csmReload(); }); }
-function csmSetTutor(id) { const v = document.getElementById('csmT-' + id).value; if (!v) return; _csmApi({action:'csm_update', id, tutor_id:v}, () => { window._csmOpenId = id; _csmReload(); }); }
+function csmUndo(kind, id, key) { if (!confirm('Uncheck this step? The recorded answers are removed.')) return; window._csmOpenId = id; _csmApi({action:'csm_task', owner_kind:kind, owner_id:id, task_key:key, undo:true}, _csmReload); }
 function csmSaveNotes(id) { _csmApi({action:'csm_update', id, notes:document.getElementById('csmN-' + id).value}, () => alert('Saved')); }
-function csmArchive(kind, id) {
-  if (!confirm('Remove this from your list? Nothing is deleted from the portal.')) return;
-  _csmApi({action:'csm_archive', owner_kind:kind, id}, _csmReload);
-}
+function csmArchive(kind, id) { if (!confirm('Remove this from your list? Nothing is deleted from the portal.')) return; _csmApi({action:'csm_archive', owner_kind:kind, id}, _csmReload); }
 function csmAddClientForm() {
   const p = window._csmPick || {students:[], tutors:[]};
   document.getElementById('csmAdd').innerHTML = `<div class="adm-card"><div class="adm-card-name">Add student</div>
@@ -318,18 +332,17 @@ function csmAddClientForm() {
     <input id="ac-name" placeholder="Student name" style="${_csmIn}"><input id="ac-parent" placeholder="Parent name" style="${_csmIn}"><input id="ac-contact" placeholder="Parent phone or WhatsApp" style="${_csmIn}">
     <input id="ac-subject" placeholder="Subject" style="${_csmIn}"><input id="ac-hours" type="number" step="0.5" placeholder="Hours purchased" style="${_csmIn}"><input id="ac-tz" placeholder="Time zone" style="${_csmIn}">
     <textarea id="ac-avail" rows="2" placeholder="Availability and schedule" style="${_csmIn}"></textarea>
-    <select id="ac-tutor" style="${_csmIn}"><option value="">Tutor (can match later)</option>${p.tutors.map(t=>`<option value="${t.id}">${_csmEsc(t.name)} (${t.active} students)</option>`).join('')}</select>
     <div style="margin-top:.6rem"><button style="${_csmBtn}" onclick="csmAddClient()">Add</button> <button style="${_csmGhost}" onclick="document.getElementById('csmAdd').innerHTML=''">Cancel</button></div></div>`;
 }
 function csmPickFill() {
   const v = document.getElementById('ac-pick').value; if (v === '') return;
   const s = window._csmPick.students[+v]; window._csmPickId = s.id;
   const set = (id, x) => { document.getElementById(id).value = x || ''; };
-  set('ac-name', s.name); set('ac-parent', s.parent_name); set('ac-contact', s.contact); set('ac-subject', s.subject); set('ac-hours', s.hours_total); set('ac-tz', s.timezone); set('ac-avail', s.availability); set('ac-tutor', s.tutor_id);
+  set('ac-name', s.name); set('ac-parent', s.parent_name); set('ac-contact', s.contact); set('ac-subject', s.subject); set('ac-hours', s.hours_total); set('ac-tz', s.timezone); set('ac-avail', s.availability);
 }
 function csmAddClient() {
   const g = id => document.getElementById(id).value;
-  _csmApi({action:'csm_add_client', name:g('ac-name'), parent_name:g('ac-parent'), contact:g('ac-contact'), subject:g('ac-subject'), hours_total:g('ac-hours'), timezone:g('ac-tz'), availability:g('ac-avail'), tutor_id:g('ac-tutor'), portal_student_id: g('ac-pick') !== '' ? window._csmPickId : null}, _csmReload);
+  _csmApi({action:'csm_add_client', name:g('ac-name'), parent_name:g('ac-parent'), contact:g('ac-contact'), subject:g('ac-subject'), hours_total:g('ac-hours'), timezone:g('ac-tz'), availability:g('ac-avail'), portal_student_id: g('ac-pick') !== '' ? window._csmPickId : null}, _csmReload);
 }
 
 /* Tutor hiring */
@@ -337,18 +350,14 @@ async function buildCsmTutors() {
   _csmView = 'tutors';
   const body = document.getElementById('admBody');
   let j; try { j = await tutorAdminApi({action:'csm_list'}); } catch (e) { body.innerHTML = `<div class="adm-error">${_csmEsc(e.message)}</div>`; return; }
+  window._csmCa = {}; j.candidates.forEach(k => window._csmCa[k.id] = k);
   const open = window._csmOpenId;
   body.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.8rem"><div class="adm-section-header" style="margin:0">${j.candidates.length} tutor candidate${j.candidates.length===1?'':'s'}</div><button style="${_csmBtn}" onclick="csmAddCandForm()">+ Add tutor</button></div>
     <div style="font-size:.76rem;color:#64748b;margin-bottom:.6rem">New tutors start with 1 to 2 students. Add more once they prove reliable.</div><div id="csmAdd"></div>
-    <div class="adm-list">${j.candidates.map(k => {
-      const steps = k.steps.map(r => { const rec = r.record;
-        const right = r.done ? `<span style="color:#065f46;font-weight:700;font-size:.74rem">${r.auto?'Done (portal)':'Done'}${rec&&rec.confidence?` · ${rec.ok===false?'not good':'good'} · ${rec.confidence}/5`:''}</span>${!r.auto?` <a href="#" style="font-size:.7rem;color:#64748b" onclick="csmUndo('candidate','${k.id}','${r.key}');return false">undo</a>`:''}`
-          : `<button style="${_csmGhost}" onclick="csmStepOpen('candidate','${k.id}','${r.key}',${r.survey})">${r.survey?'Check in':'Mark done'}</button>`;
-        return `<div style="padding:.5rem 0;border-top:1px solid #eef2f7"><div style="display:flex;justify-content:space-between;gap:.6rem;align-items:center;font-size:.8rem"><span>${r.done?'✅':'⬜'} ${_csmEsc(r.label)}</span><span style="white-space:nowrap">${right}</span></div><div id="csmS-${k.id}-${r.key}"></div></div>`; }).join('');
-      return `<div class="adm-card"><div class="adm-card-top" style="cursor:pointer" onclick="csmToggle('${k.id}')"><div class="adm-card-info"><div class="adm-card-name">${_csmEsc(k.name)}</div>
+    <div class="adm-list">${j.candidates.map(k => `<div class="adm-card"><div class="adm-card-top" style="cursor:pointer" onclick="csmToggle('${k.id}')"><div class="adm-card-info"><div class="adm-card-name">${_csmEsc(k.name)}</div>
         <div class="adm-card-meta">${_csmEsc([k.email,k.phone,k.source].filter(Boolean).join(' · '))}</div></div>${k.left?_chip(k.left+' steps left'):_chip('ready')}</div>
-        <div id="csmD-${k.id}" style="display:${open===k.id?'block':'none'};margin-top:.6rem">${steps}${k.notes?`<div style="font-size:.76rem;color:#475569;margin-top:.5rem">${_csmEsc(k.notes)}</div>`:''}
-        <div style="margin-top:.8rem"><a href="#" style="font-size:.72rem;color:#991b1b" onclick="csmReject('${k.id}');return false">Reject this candidate</a></div></div></div>`; }).join('') || '<div style="padding:1.5rem;color:#64748b">No candidates yet.</div>'}</div>`;
+        <div id="csmD-${k.id}" style="display:${open===k.id?'block':'none'};margin-top:.6rem">${k.steps.map(r => _csmStepRow('candidate', k.id, r)).join('')}${k.notes?`<div style="font-size:.76rem;color:#475569;margin-top:.5rem">${_csmEsc(k.notes)}</div>`:''}
+        <div style="margin-top:.8rem"><a href="#" style="font-size:.72rem;color:#991b1b" onclick="csmReject('${k.id}');return false">Reject this candidate</a></div></div></div>`).join('') || '<div style="padding:1.5rem;color:#64748b">No candidates yet.</div>'}</div>`;
 }
 function csmAddCandForm() {
   document.getElementById('csmAdd').innerHTML = `<div class="adm-card"><div class="adm-card-name">Add tutor candidate</div>
@@ -358,3 +367,11 @@ function csmAddCandForm() {
 }
 function csmAddCand() { const g = id => document.getElementById(id).value; _csmApi({action:'csm_add_candidate', name:g('ak-name'), email:g('ak-email'), phone:g('ak-phone'), source:g('ak-source'), notes:g('ak-notes')}, _csmReload); }
 function csmReject(id) { const reason = window.prompt('Why are you rejecting this candidate? (one line)'); if (reason === null) return; _csmApi({action:'csm_archive', owner_kind:'candidate', id, reason}, _csmReload); }
+
+/* Sahib's feed: everything the CSM recorded, newest first */
+async function buildCsmActivity() {
+  const body = document.getElementById('admBody');
+  let j; try { j = await tutorAdminApi({action:'csm_activity'}); } catch (e) { body.innerHTML = `<div class="adm-error">${_csmEsc(e.message)}</div>`; return; }
+  body.innerHTML = `<div class="adm-section-header">Everything the CSM checked off, newest first. The same details are emailed to you.</div><div class="adm-list">${j.feed.map(f => `<div class="adm-card"><div class="adm-card-name">${_csmEsc(f.what)}</div>
+    <div class="adm-card-meta">${_csmEsc(f.who)} · ${_csmEsc(f.by||'')} · ${new Date(f.at).toLocaleString()}${f.confidence?` · ${f.ok===false?'<b style="color:#991b1b">not good</b>':'good'} · ${f.confidence}/5`:''}</div>${_csmShow({fields:f.fields}, f.details)}</div>`).join('') || '<div style="padding:1.5rem;color:#64748b">Nothing recorded yet.</div>'}</div>`;
+}
