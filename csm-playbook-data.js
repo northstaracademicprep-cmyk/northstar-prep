@@ -59,6 +59,7 @@ var CSM_PLAYBOOK = (function () {
     { id: 'hours', title: 'Hours and growth', icon: '📈', blurb: 'Low hours, renewals, testimonials.', flows: ['low-hours', 'testimonial'] },
     { id: 'assign', title: 'Assigning tutors and swaps', icon: '🔁', blurb: 'Find a tutor for a new family, swaps, a tutor leaving, covering a missed session.', flows: ['assign-student', 'no-tutor', 'swap-process', 'tutor-reassign', 'sub-coverage'] },
     { id: 'manage', title: 'Tutor management', icon: '📋', blurb: 'Weekly review, late or missed sessions, logging, quality checks, rule breaks, raises, capacity.', flows: ['tutor-review', 'tutor-late', 'tutor-admin', 'tutor-quality', 'tutor-conduct', 'tutor-ladder', 'tutor-growth', 'tutor-capacity'] },
+    { id: 'family', title: 'Family situations', icon: '👨‍👩‍👧', blurb: 'Going quiet, tutor number, switching subjects, siblings, price, billing, bad scores, first week, travel, wrap-up.', flows: ['quiet-family', 'parent-wants-tutor-number', 'switch-subject', 'sibling-joining', 'price-too-high', 'billing-failed', 'bad-score', 'first-week', 'vacation-timezone', 'package-wrap'] },
     { id: 'tutors', title: 'Tutor hiring', icon: '🧑‍🏫', blurb: 'Screening call, audition video, the guide, the onboarding call, and assigning the first student.', flows: ['tutor-screen', 'audition-review', 'tutor-guide', 'tutor-onboarding-call', 'tutor-assign'] }
   ];
 
@@ -776,6 +777,150 @@ var CSM_PLAYBOOK = (function () {
       fewer: n('say', '"Understood. Let us decide which student is the best one to move. We will do it carefully with a proper handoff so the family does not feel it."', [['Go to the swap steps', 'swap']]),
       swap: n('link', 'Open: Swap steps', [], { flow: 'swap-process' }),
       stop: n('link', 'Open: A tutor can no longer continue', [], { flow: 'tutor-reassign' })
+    }
+  };
+
+  /* ---------- FAMILY SCENARIOS ---------- */
+  P.flows['quiet-family'] = {
+    title: 'Family has gone quiet', module: 'family',
+    when: 'A parent or student stops replying to check-ins, or stops showing up to sessions.',
+    keywords: 'quiet ghost not replying no response silent unresponsive missed messages disappeared',
+    start: 'since',
+    nodes: {
+      since: n('ask', 'How long has it been since they last replied?', [['2 to 4 days', 'soft'], ['5 to 9 days', 'second'], ['10 days or more, or they are also missing sessions', 'sahib']]),
+      soft: n('say', 'Send a short, warm message on their preferred channel: "Hi [Parent], just checking in on [Student]. No rush, I just want to make sure everything is going smoothly. Is there anything you need from us?" Keep it to two lines.', [['Sent, they replied', 'end'], ['Sent, still nothing after 2 days', 'second']]),
+      second: n('say', 'Try a different angle and channel (if you used text, try email, or the other parent): "Hi [Parent], I wanted to follow up. [Student] has [X] hours left and [Tutor] is ready whenever you are. If your schedule changed, tell me and I will find new times." Also ask the tutor if the student has been in touch.', [['They replied', 'end'], ['Still nothing', 'sahib']], { tip: 'Silence is usually a busy week or an unhappy family that has not said it yet. Make it easy to reply with one word.' }),
+      sahib: n('say', 'Tell Sahib: family, last contact date, what you sent and where, hours left, sessions missed. He may call the parent himself. Do not keep sending messages every day.', [['Done', 'end']], { warn: 'Three unanswered messages is the stopping point. More than that feels like pressure.' }),
+      end: n('end', 'Quiet family handled.', [], { log: 'Log each attempt: date, channel, what you said, and the result.' })
+    }
+  };
+
+  P.flows['parent-wants-tutor-number'] = {
+    title: 'Parent asks for the tutor\'s personal number', module: 'family',
+    when: 'A parent wants to text or call the tutor directly instead of using the group chat.',
+    keywords: 'tutor number phone contact personal whatsapp direct text imessage group chat privacy',
+    start: 'say',
+    nodes: {
+      say: n('say', '"Great question. For everyone\'s privacy and so nothing gets lost, we keep all communication in the WhatsApp group chat with you, [Student], [Tutor] and the Northstar team. You can message [Tutor] there anytime and I am in there too if you need anything."', [['They are fine with that', 'end'], ['They insist on a direct number', 'insist']]),
+      insist: n('say', '"I understand wanting a direct line. Our policy keeps everything in the group so both sides are protected, and I want to follow it. If there is something specific you need, tell me and I will make sure it is handled today."', [['They accepted', 'end'], ['They are still pushing', 'sahib']], { warn: 'Never hand out a tutor\'s personal number, and never give a family\'s number to a tutor outside the group chat.' }),
+      sahib: n('say', 'Tell them: "Let me bring this to Sahib so I give you the right answer." Then message Sahib with what they asked and why.', [['Done', 'end']]),
+      end: n('end', 'Handled.', [], { log: 'Note that the parent asked for a direct number and what you said.' })
+    }
+  };
+
+  P.flows['switch-subject'] = {
+    title: 'Student wants to switch or add a subject', module: 'family',
+    when: 'A student or parent wants to use hours on a different subject than the one they signed up for.',
+    keywords: 'switch subject change course add another class different subject use hours new class',
+    start: 'say',
+    nodes: {
+      say: n('say', '"Of course, hours in your bank can be used for any subject we offer. Which subject would [Student] like to work on, and what is the goal (a grade, a test date)?"', [['They told me', 'check']]),
+      check: n('ask', 'Does their current tutor teach the new subject?', [['Yes, and they are comfortable with it', 'same'], ['No, or I am not sure', 'new']]),
+      same: n('say', 'Confirm with the tutor first, then tell the family: "Good news, [Tutor] can teach that too, so nothing changes. We will start on [subject] at your next session."', [['Done', 'update']]),
+      new: n('say', 'Tell the family: "We will find the right tutor for that subject and introduce them in the group chat within a few days. Your hours move with you." Then follow the tutor matching steps.', [['Open the assign a tutor flow', 'assign-link'], ['Done', 'update']]),
+      'assign-link': n('link', 'Open: Assign a tutor to a new student', [], { flow: 'assign-student' }),
+      update: n('end', 'Subject switch handled.', [], { log: 'Update the student subject in the portal. If a diagnostic is needed for the new course, tell Sahib. Log what changed and why.' })
+    }
+  };
+
+  P.flows['sibling-joining'] = {
+    title: 'Sibling or friend wants to join', module: 'family',
+    when: 'A parent mentions a second child, a friend, or a classmate who may want tutoring too.',
+    keywords: 'sibling brother sister friend referral second child another student join refer family discount',
+    start: 'say',
+    nodes: {
+      say: n('say', '"That is great to hear. I would love to help them too. Can you tell me their name, grade, which class they need help with, and any test coming up?"', [['They shared the details', 'pass']]),
+      pass: n('say', '"Thank you. Sahib handles new enrollments and pricing personally, so I will pass this to him and he will reach out to you shortly."', [['Done', 'end']], { warn: 'Never quote a price, package or sibling discount. That is Sahib only.' }),
+      end: n('end', 'Passed to Sahib.', [], { log: 'Send Sahib: parent, new student name, grade, course, test date, and how they heard (referral from which family).' })
+    }
+  };
+
+  P.flows['price-too-high'] = {
+    title: 'Price is too high or money is tight', module: 'family',
+    when: 'A parent says Northstar is too expensive, or they cannot afford to renew or continue.',
+    keywords: 'expensive price cost afford budget cheaper money tight too much renew payment plan',
+    start: 'empathy',
+    nodes: {
+      empathy: n('say', '"Thank you for being honest with me, I really appreciate that. Can I ask what [Student] has gained so far, and what you still wish to see? I want to understand whether the value is there for you."', [['They described the value', 'bucket']]),
+      bucket: n('ask', 'What is behind it?', [['They are happy with results but money is tight', 'tight'], ['They do not feel they are getting results', 'value'], ['They compared us to a cheaper option', 'compare']]),
+      tight: n('say', '"I understand. Your hours stay in the bank, so nothing is lost. If you would like to continue later, they are here. For anything beyond that, Sahib is the one who can look at options. Would you like me to ask him to call you?"', [['Yes, ask Sahib', 'end'], ['No, they are fine pausing', 'end']], { warn: 'You never offer a discount or payment plan yourself.' }),
+      value: n('say', 'Treat it as a results problem first: "Let me look at what [Student] has done and talk to [Tutor] so we can show you the progress and a clear plan." Then open the grades flow.', [['Open the grades flow', 'grades-link']]),
+      'grades-link': n('link', 'Open: Grades not improving', [], { flow: 'grades-flat' }),
+      compare: n('say', '"That makes sense to compare. What we do differently is match [Student] with one dedicated tutor, build a plan around their exact test, and track progress with you every two weeks. Is there something the other option offers that you feel is missing here?"', [['They explained', 'end']], { tip: 'Do not badmouth competitors. Ask what they are missing and pass it to Sahib.' }),
+      end: n('end', 'Price concern handled.', [], { log: 'Send Sahib: family, what they said about price, hours left, and how happy they are.' })
+    }
+  };
+
+  P.flows['billing-failed'] = {
+    title: 'Payment failed or billing question', module: 'family',
+    when: 'A card was declined, an invoice is unpaid, or a parent asks about a charge.',
+    keywords: 'billing payment failed declined card invoice charge receipt overdue unpaid stripe paid',
+    start: 'what',
+    nodes: {
+      what: n('ask', 'What is the situation?', [['A payment failed or is overdue', 'failed'], ['Parent asks about a charge or wants a receipt', 'question'], ['Parent says they paid but it does not show', 'paid']]),
+      failed: n('say', 'Be kind and matter of fact: "Hi [Parent], it looks like the last payment did not go through, which happens often. Could you check the card or let Sahib know if you would like to use another one? Sessions continue as normal in the meantime."', [['Done', 'sahib']], { warn: 'You never touch payments, never ask for card numbers, and never pause sessions on your own.' }),
+      question: n('say', '"Let me check and get you the right answer today." Collect what they are asking (which charge, what date, what amount).', [['Done', 'sahib']]),
+      paid: n('say', '"Thank you for letting me know. I will check with Sahib and confirm today." Ask for the date, amount and how they paid (a screenshot helps).', [['Done', 'sahib']]),
+      sahib: n('say', 'Message Sahib with the family, amount, date and exactly what they said. He handles all payments and will reply or call them.', [['Done', 'end']]),
+      end: n('end', 'Passed to Sahib.', [], { log: 'Log the issue, when you told Sahib, and what you told the family.' })
+    }
+  };
+
+  P.flows['bad-score'] = {
+    title: 'Bad test result or AP score', module: 'family',
+    when: 'A student got a low grade on a test, or a disappointing AP score, and the family tells you.',
+    keywords: 'bad score failed test low grade ap score disappointed result exam 2 retake bombed',
+    start: 'feel',
+    nodes: {
+      feel: n('say', 'Lead with care, not solutions: "Thank you for telling me. I am sorry, I know that was not the result [Student] was working for. How is [Student] feeling about it?"', [['They shared', 'ask']]),
+      ask: n('say', '"Can you tell me what [Student] felt went wrong, and what the score or grade was? I would like to talk to [Tutor] so we can find exactly what happened."', [['They shared', 'type']]),
+      type: n('ask', 'What kind of result was it?', [['A class test or quiz', 'classtest'], ['An AP exam score', 'ap']]),
+      classtest: n('say', 'Tell the family: "We will go through the test with [Tutor] and find which topics were missed. The next session will be built around them." Then ask the tutor for a short plan and share it.', [['Done', 'followup']]),
+      ap: n('say', '"Thank you for sharing. I would like to understand what [Student] plans next: is it about college credit, or a different goal? Sahib can talk through options with you, and any hours left in the bank stay available."', [['Done', 'followup']], { warn: 'Do not blame the tutor or the student, and do not promise a retake plan or refund. Anything about money goes to Sahib.' }),
+      followup: n('end', 'Handled with care.', [], { log: 'Log the score, what the family said, and the plan. If the family sounds unhappy with Northstar, open the upset parent flow and tell Sahib.' })
+    }
+  };
+
+  P.flows['first-week'] = {
+    title: 'First week with a new family', module: 'family',
+    when: 'A new family has just been matched with a tutor. Use this checklist in their first seven days.',
+    keywords: 'first week new family onboarding welcome start first session intro group chat checklist',
+    start: 'step1',
+    nodes: {
+      step1: n('say', 'Day 1: Make sure the group chat exists with the parent, student, tutor and the Northstar team, the tutor posted the intro video, and the student shared their class calendar, syllabus and exam dates.', [['Done', 'step2']]),
+      step2: n('say', 'Day 1 to 2: Confirm the first session is on the calendar and the meeting link works. Make sure the family has the portal link and the student\'s access key.', [['Done', 'step3']]),
+      step3: n('say', 'First session day: Check that it happened and was logged. If it did not, open the scheduling and missed sessions flow right away.', [['Done', 'step4']]),
+      step4: n('say', 'Day after the first session: Message the parent: "Hi [Parent], how did the first session go? Is there anything you would like us to adjust?" Remember the tutor fit guarantee: a free swap with the hours returned if they want one within the first 3 sessions.', [['Done', 'end']], { tip: 'Catching a bad fit in week one saves the relationship.' }),
+      end: n('end', 'First week done.', [], { log: 'Log the first check-in and what the family said.' })
+    }
+  };
+
+  P.flows['vacation-timezone'] = {
+    title: 'Vacation, holiday or time zone change', module: 'family',
+    when: 'A family is traveling, has a break, or the student\'s schedule or time zone is changing.',
+    keywords: 'vacation holiday travel break time zone timezone away summer schedule change trip',
+    start: 'what',
+    nodes: {
+      what: n('ask', 'What is changing?', [['A short break or trip', 'break'], ['A time zone change (travel or move)', 'tz'], ['A new weekly schedule', 'sched']]),
+      break: n('say', '"Thank you for letting us know. Your hours stay in the bank, so nothing is lost. Which dates will [Student] be away, and should we plan a session just before you leave or right when you return?"', [['Done', 'tell']]),
+      tz: n('say', 'Ask for the dates and the new time zone. Double check every session time in both time zones before confirming, and tell the tutor. Update the student\'s time zone in the portal.', [['Done', 'tell']], { warn: 'Always write the time with its time zone when you confirm.' }),
+      sched: n('say', '"No problem. Please send me the new days and times that work, and I will check with [Tutor]." If the tutor cannot do the new times, open the swap flow.', [['Done', 'tell']]),
+      tell: n('end', 'Plan confirmed.', [], { log: 'Tell the tutor the new plan, update the portal, and log the dates.' })
+    }
+  };
+
+  P.flows['package-wrap'] = {
+    title: 'End of package wrap-up', module: 'family',
+    when: 'A student has used all or almost all of their hours, or the school year or exam is over.',
+    keywords: 'end finished wrap up complete graduation package done exam over last session thank you renewal',
+    start: 'say',
+    nodes: {
+      say: n('say', '"Hi [Parent], [Student] has finished the program. First, congratulations on the work [Student] put in. I would love to hear: how do you feel about the results, and is there anything that could have been better?"', [['They are happy', 'happy'], ['They have concerns', 'concern']]),
+      happy: n('say', '"That is wonderful to hear. Two things: would you be open to a short recorded interview call about [Student]\'s experience, and does [Student] have another class or test coming up where we can help?"', [['Open the testimonial flow', 'testimonial-link'], ['They want more hours', 'more']]),
+      'testimonial-link': n('link', 'Open: Collect a testimonial', [], { flow: 'testimonial' }),
+      more: n('say', '"Great, I will let Sahib know so he can reach out with the options."', [['Done', 'end']], { warn: 'You do not quote prices or packages.' }),
+      concern: n('say', 'Listen fully, thank them, and route the issue to the matching flow. Tell Sahib.', [['Done', 'end']]),
+      end: n('end', 'Wrap-up complete.', [], { log: 'Log the family\'s feedback, whether they want to continue, and any testimonial plan. Leftover hours stay in the bank.' })
     }
   };
 
