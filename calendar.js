@@ -245,10 +245,13 @@
       if (e.t === 'o') return `<div class="nscal-row"><div class="grow"><div class="t1">${esc(fmtTime(new Date(x.starts_at)))} · Office hours</div></div><button class="nscal-btn sm" data-i="${i}">Open</button></div>`;
       const stu = S.names[x.student_id] || 'Student', tut = S.tutorNames[x.tutor_id] || '';
       const who2 = S.o.role === 'student' ? (tut || 'Tutor') : stu + (tut && S.o.role === 'admin' ? ' with ' + tut : '');
-      if (e.t === 'l') return `<div class="nscal-row"><div class="grow"><div class="t1">✓ ${esc(who2)} · ${esc(String(x.duration_hours || ''))}h</div><div class="t2">Logged session${x.topic ? ' · ' + esc(x.topic) : ''}</div></div></div>`;
+      if (e.t === 'l') return `<div class="nscal-row"><div class="grow"><div class="t1">✓ ${esc(who2)} · ${esc(String(x.duration_hours || ''))}h</div><div class="t2">Logged by tutor (it happened)${x.topic ? ' · ' + esc(x.topic) : ''}</div></div></div>`;
       const d = new Date(x.starts_at);
-      const st = x.status === 'scheduled' ? '' : `<span class="nscal-badge">${esc(x.status)}</span>`;
-      return `<div class="nscal-row"><div class="grow"><div class="t1">${esc(fmtTime(d))} · ${x.duration_minutes} min · ${esc(who2)}</div><div class="t2">${esc(x.topic || 'Tutoring session')}</div></div>${st}<button class="nscal-btn sm" data-i="${i}">Open</button></div>`;
+      const isPast = d.getTime() < Date.now();
+      const st = x.status === 'scheduled'
+        ? (isPast ? `<span class="nscal-badge" style="background:#fee2e2;color:#991b1b">Not logged yet</span>` : `<span class="nscal-badge" style="background:#dbeafe;color:#1e40af">Upcoming</span>`)
+        : `<span class="nscal-badge">${esc(x.status)}</span>`;
+      return `<div class="nscal-row"><div class="grow"><div class="t1">${esc(fmtTime(d))} · ${x.duration_minutes} min · ${esc(who2)}</div><div class="t2">Booked on the calendar · ${esc(x.topic || 'Tutoring session')}</div></div>${st}<button class="nscal-btn sm" data-i="${i}">Open</button></div>`;
     }).join('');
     const o = modal(fmtDay(dd) + ' · ' + items.length + ' session' + (items.length === 1 ? '' : 's'), `<div style="max-height:60vh;overflow:auto">${rows || '<div class="nscal-empty">Nothing on this day.</div>'}</div>`);
     o.querySelectorAll('[data-i]').forEach(b => { b.onclick = () => { const e = items[+b.dataset.i]; closeModal(); if (e.t === 'o') openOH(e.x.id); else openDetail(e.x.id); }; });

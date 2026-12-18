@@ -15005,6 +15005,7 @@ async function buildAdminStudents() {
           <div style="font-weight:700;color:#0f2044;font-size:.95rem">${s.name} ${isCompleted?'<span style="font-size:.7rem;font-weight:700;background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;padding:.1rem .5rem;border-radius:99px;margin-left:.25rem">🎓 Completed</span>':''}</div>
           <div style="font-size:.75rem;color:#64748b">${subj} · Grade ${s.grade||'—'}</div>
         </div>
+        <button onclick="openStudentProfile('${s.id}')" style="font-size:.72rem;font-weight:700;padding:.3rem .7rem;border-radius:7px;cursor:pointer;border:1.5px solid #0f2044;background:#fff;color:#0f2044;margin-right:.4rem">Profile</button>
         <button onclick="openAdminEditStudent('${s.id}','${safeName}',${hoursUsed},${hoursTotal},'${s.grade||''}','${s.code||''}','${s.tutor_id||''}','${safeParentEmail}','${safeStudentEmail}','${safeSubjects}')" style="background:#f1f5f9;border:1px solid #e2e8f0;color:#374151;border-radius:7px;font-size:.75rem;font-weight:600;padding:.3rem .7rem;cursor:pointer;flex-shrink:0">✏️ Edit</button>
       </div>
       <div style="margin-bottom:.5rem">
@@ -17033,5 +17034,6 @@ Return ONLY the raw JSON. No text before or after.</pre>
 <script src="/tutor-admin-ui.js"></script>
 <script src="/csm-playbook-data.js"></script>
 <script src="/csm-playbook-ui.js"></script>
+<script src="/student-profile-ui.js"></script>
 </body>
 </html>
