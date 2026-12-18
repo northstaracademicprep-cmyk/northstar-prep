@@ -58,6 +58,7 @@ var CSM_PLAYBOOK = (function () {
     { id: 'hard', title: 'Hard calls', icon: '🔥', blurb: 'Upset parents, refund requests, cancellations, escalations.', flows: ['upset-parent', 'refund', 'cancel', 'discount', 'escalation'] },
     { id: 'hours', title: 'Hours and growth', icon: '📈', blurb: 'Low hours, renewals, testimonials.', flows: ['low-hours', 'testimonial'] },
     { id: 'assign', title: 'Assigning tutors and swaps', icon: '🔁', blurb: 'Find a tutor for a new family, swaps, a tutor leaving, covering a missed session.', flows: ['assign-student', 'no-tutor', 'swap-process', 'tutor-reassign', 'sub-coverage'] },
+    { id: 'manage', title: 'Tutor management', icon: '📋', blurb: 'Weekly review, late or missed sessions, logging, quality checks, rule breaks, raises, capacity.', flows: ['tutor-review', 'tutor-late', 'tutor-admin', 'tutor-quality', 'tutor-conduct', 'tutor-ladder', 'tutor-growth', 'tutor-capacity'] },
     { id: 'tutors', title: 'Tutor hiring', icon: '🧑‍🏫', blurb: 'Screening call, audition video, the guide, the onboarding call, and assigning the first student.', flows: ['tutor-screen', 'audition-review', 'tutor-guide', 'tutor-onboarding-call', 'tutor-assign'] }
   ];
 
@@ -640,6 +641,141 @@ var CSM_PLAYBOOK = (function () {
       'family-reschedule': n('say', 'Tell the family honestly: "[Tutor] cannot make [date]. I am working on a substitute, and if I cannot find one we will reschedule within the week. I will confirm by [time]." Then confirm by that time.', [['Done', 'end']]),
       log: n('do', 'Afterward make sure the substitute logs the session (topic "Substitute session"), and that Sahib approves it so the sub is paid and the student\'s hours are used correctly. Tell Sahib which students were subbed and the date.', [['Done', 'end']], { warn: 'The hours still count for the student, and the sub gets paid for the logged time. The original tutor is not paid for that session.' }),
       end: n('end', 'Covered.', [], { log: 'Record the date, the student, who subbed, the length, and that it was logged and sent to Sahib to approve.' })
+    }
+  };
+
+  /* ---------- TUTOR MANAGEMENT ---------- */
+  P.flows['tutor-review'] = {
+    title: 'Weekly tutor performance review', module: 'manage',
+    when: 'Every week, right after the weekly tutor check-in calls. Takes 20 minutes. This is how you spot problems before families do.',
+    keywords: 'tutor performance weekly review quality scorecard metrics logged sessions homework graded response time results flag',
+    start: 'pull',
+    nodes: {
+      pull: n('do', 'For each active tutor, look at the portal and your check-in notes. Score each item green, yellow or red: 1) Sessions happened on schedule (no missed or late). 2) Sessions logged right after each class. 3) Materials uploaded and homework assigned after each session. 4) Homework graded quickly. 5) Replies fast in the group chat. 6) Family and student feedback from your check-ins. 7) Student results (test scores, grade trend). 8) Followed the rules: no private messaging, group chat only.', [['I scored them', 'sort']], { tip: 'Do the quick scan first for everyone, then go deep only on the yellows and reds.' }),
+      sort: n('ask', 'Where does this tutor land?', [['All green', 'green'], ['One or two yellows (small slips)', 'yellow'], ['Any red, or the same yellow twice in a row', 'red']]),
+      green: n('say', 'Say in the weekly check-in: "Everything looks great. Thank you, the families are happy and [specific thing you noticed]." Note it. Strong, reliable tutors are your raise and bonus candidates.', [['Done', 'end']], { tip: 'Specific praise works better than general praise. Name the exact thing, like fast grading or a student result.' }),
+      yellow: n('say', 'Give a light, friendly correction: "Quick note: I saw [specific thing, with the date]. Can you make sure [what you want] going forward? I will check next week." Keep it short and specific, not a lecture.', [['Done', 'end-note']], { tip: 'Fix small things early. Always write down the date and what you said.' }),
+      red: n('ask', 'What is the red issue?', [['Missed sessions, lateness, no-shows', 'late'], ['Not logging sessions or not uploading work', 'unlogged'], ['Teaching quality or student results', 'quality'], ['Broke a rule (private messages, conduct)', 'conduct'], ['Same problem keeps coming back', 'ladder']]),
+      late: n('link', 'Open: Late or missed sessions', [], { flow: 'tutor-late' }),
+      unlogged: n('link', 'Open: Not logging or uploading', [], { flow: 'tutor-admin' }),
+      quality: n('link', 'Open: Teaching quality check', [], { flow: 'tutor-quality' }),
+      conduct: n('link', 'Open: Broke a rule or conduct concern', [], { flow: 'tutor-conduct' }),
+      ladder: n('link', 'Open: Underperforming tutor ladder', [], { flow: 'tutor-ladder' }),
+      'end-note': n('end', 'Feedback given.', [], { log: 'In the Tutor Hiring tab or notes: the tutor, the date, what you saw, exactly what you said, and the date you will check again.' }),
+      end: n('end', 'Review done.', [], { log: 'Record the tutor, their score, and the date of the next review. Tell Sahib about any red.' })
+    }
+  };
+
+  P.flows['tutor-late'] = {
+    title: 'Late, missed or no-show sessions', module: 'manage',
+    when: 'A tutor is late, cancels often, or does not show up.',
+    keywords: 'tutor late no show missed session cancel reliability absent ghost 24 hours reschedule pattern',
+    start: 'now',
+    nodes: {
+      now: n('ask', 'Is a session happening right now and the tutor is not there?', [['Yes, student is waiting now', 'urgent'], ['No, this is about a past miss or a pattern', 'past']]),
+      urgent: n('do', 'Message and call the tutor immediately. Then say in the group chat: "Hi everyone, we are checking on [Tutor] and will update you in a few minutes. Sorry for the wait." If no reply in 10 minutes, find a substitute (see "Cover a missed session") and tell the family the plan. Never leave the student waiting without an update.', [['Resolved or covered', 'past']], { warn: 'Update the family within minutes. Silence is the worst part.' }),
+      past: n('ask', 'How many times has this happened?', [['First time', 'first'], ['Second time', 'second'], ['Third time or more, or a pattern', 'third']]),
+      first: n('say', 'Call the tutor: "I noticed [session] on [date] did not happen on time. What happened? Is everything okay?" Listen. If it was a real emergency, thank them and ask them to message the group chat earlier next time. Remind them: 24 hours notice for reschedules, and consistency is non negotiable.', [['Done', 'ensure']]),
+      second: n('say', 'Be direct: "This is the second time. I need to be clear: the students pay for results and they build trust with you. If something is making this hard, tell me now. What do you need to make the schedule reliable?" Write down what they say. Say you will check again next week.', [['Done', 'ensure']]),
+      third: n('link', 'Open: Underperforming tutor ladder', [], { flow: 'tutor-ladder' }),
+      ensure: n('do', 'Make sure the family was told, the missed session is rescheduled this week, and the student\'s hours were NOT used for a session that did not happen. Tell Sahib if it is a repeat.', [['Done', 'end']]),
+      end: n('end', 'Handled.', [], { log: 'Record the tutor, the date, the cause, what you said, and whether it is the 1st, 2nd or 3rd time.' })
+    }
+  };
+
+  P.flows['tutor-admin'] = {
+    title: 'Not logging sessions, uploading work or grading', module: 'manage',
+    when: 'A tutor forgets to log sessions, upload notes and materials, assign homework, or grade homework.',
+    keywords: 'tutor not logging sessions upload materials homework grading admin pay sunday late logging platform',
+    start: 'check',
+    nodes: {
+      check: n('do', 'In the portal, find exactly what is missing: sessions not logged, materials not uploaded, homework not assigned or graded. Write down the dates.', [['I know what is missing', 'say']]),
+      say: n('say', 'Message or call: "Quick reminder: after every session please upload your notes and materials, assign homework and log the session right away. I see [specific items and dates] missing. Can you get those done today? We only pay for logged sessions, and the weekly emails and parent updates depend on your notes."', [['They fix it', 'good'], ['They make excuses or do not respond', 'repeat']], { tip: 'Do not push it off. Logging late means things pile up and get forgotten.' }),
+      good: n('say', 'Thank them: "Thank you, that helps a lot. Please keep doing it right after each session." Check again in a week.', [['Done', 'end']]),
+      repeat: n('say', '"I need this to be consistent. If it keeps happening we will not be able to keep assigning students. Can you commit to logging and uploading after every session?"', [['They commit', 'good'], ['Still not fixed after a week', 'ladder']]),
+      ladder: n('link', 'Open: Underperforming tutor ladder', [], { flow: 'tutor-ladder' }),
+      end: n('end', 'Handled.', [], { log: 'Record what was missing, the dates, what you said, and the date you check again.' })
+    }
+  };
+
+  P.flows['tutor-quality'] = {
+    title: 'Teaching quality check', module: 'manage',
+    when: 'A family or student has a concern, results are flat, or you want to spot check a tutor.',
+    keywords: 'tutor quality teaching check spot check session recording fathom proactive lesson plan ai accuracy results',
+    start: 'gather',
+    nodes: {
+      gather: n('do', 'Get the facts before judging: 1) Read the last 3 session notes in the portal. 2) Watch part of a recent session recording (Fathom) if available. 3) Check the homework: assigned, graded, matching the next test. 4) Check results: scores, grades. 5) Ask the student: "What do you do in sessions? Do the explanations make sense?"', [['I have the facts', 'judge']]),
+      judge: n('ask', 'Check each of these. Which is failing?', [['Not proactive: asking the student "what do you want to work on today"', 'proactive'], ['Not matching the syllabus or next test', 'syllabus'], ['Explanations unclear, wrong, or too fast', 'explain'], ['Over-reliant on AI material with mistakes', 'ai'], ['Student is not doing any of the work in session', 'passive'], ['Looks fine, results are just slow', 'fine']]),
+      proactive: n('say', 'Feedback: "Our model is proactive. You get the syllabus and class calendar ahead of time, find the weak spots, and prepare each session before you join. Please do not start by asking what the student wants to work on. Come in with a plan for the session."', [['Continue', 'followup']]),
+      syllabus: n('say', 'Feedback: "I need the sessions mapped to [Student]\'s syllabus and the next test on [date]. Please send me your plan for the next two sessions in the group chat or to me."', [['Continue', 'followup']]),
+      explain: n('say', 'Feedback: "[Student] said [exact words]. Can you slow down, explain the idea more than one way, and have [Student] explain it back to you? I want the student doing most of the talking and the problem solving." If the content itself is wrong, tell Sahib.', [['Continue', 'followup']]),
+      ai: n('say', 'Feedback: "AI is great for prep, but you are responsible for accuracy. Please check every slide, problem and answer before the session. I found [specific mistake]."', [['Continue', 'followup']]),
+      passive: n('say', 'Feedback: "I want [Student] working problems on their own during the session with you guiding, not watching you do them. Try giving a problem, letting them try for a few minutes, then reviewing."', [['Continue', 'followup']]),
+      fine: n('say', 'No tutor feedback needed. Check the effort and grade flows to find the cause of slow results.', [['Done', 'end']]),
+      followup: n('do', 'Give the feedback to the tutor word for word, and agree on what changes from the next session. Check again after that session with the student and the family. If the problem comes back, use the ladder.', [['Done', 'end']]),
+      end: n('end', 'Quality check complete.', [], { log: 'Record: what you reviewed, what you found, exactly what you told the tutor, the change, and the date you will recheck.' })
+    }
+  };
+
+  P.flows['tutor-conduct'] = {
+    title: 'Broke a rule or conduct concern', module: 'manage',
+    when: 'A tutor messages the family privately, shares their number, oversteps boundaries, or something feels off.',
+    keywords: 'tutor conduct rules private message dm direct messaging boundary inappropriate off platform number safety',
+    start: 'what',
+    nodes: {
+      what: n('ask', 'What happened?', [['Anything inappropriate or a safety concern with a student', 'safety'], ['Messaged the family directly or gave their number', 'dm'], ['Tried to take students off Northstar or be paid directly', 'poach'], ['Something else that feels wrong', 'other']]),
+      safety: n('say', 'STOP. Do not investigate yourself. 1) Make sure the student is safe. 2) Pause that tutor\'s sessions. 3) Message AND call Sahib now. 4) Write down exactly what was said and who said it. Tell the family only what Sahib decides.', [['Done', 'end']], { warn: 'This is immediate, not same day.' }),
+      dm: n('say', 'Talk to the tutor: "I noticed you [messaged the family directly]. Our rule is that everything stays in the group chat so the team can see what is happening. If a family messages you, send them back to the group chat and let us know. This is just a reminder, but I need it to follow from now on." Tell Sahib. A repeat goes to the ladder.', [['Done', 'end']], { tip: 'A first time is a correction, not a punishment. They did not break trust, they need to learn the rule.' }),
+      poach: n('say', 'Tell Sahib right away and do not discuss it with the tutor first. Sahib decides.', [['Done', 'end']], { warn: 'Going around Northstar is a serious issue. Escalate immediately.' }),
+      other: n('say', 'Write down what you saw and heard, word for word. Tell Sahib today and wait for his direction.', [['Done', 'end']]),
+      end: n('end', 'Escalated or corrected.', [], { log: 'Record what happened, the date, who told you, what you said, and when you told Sahib.' })
+    }
+  };
+
+  P.flows['tutor-ladder'] = {
+    title: 'Underperforming tutor ladder (feedback to swap)', module: 'manage',
+    when: 'The same tutor problem keeps coming back after you have already given feedback.',
+    keywords: 'tutor underperforming warning plan swap remove fire let go feedback ladder repeated issues replace third time',
+    start: 'step',
+    nodes: {
+      step: n('ask', 'Which step are you on? Check your notes for earlier feedback.', [['Step 1: first time, verbal feedback', 's1'], ['Step 2: second time, same issue', 's2'], ['Step 3: third time, or a serious issue', 's3']], { tip: 'Always check your notes first. The ladder only works if every step is written down with dates.' }),
+      s1: n('say', 'Verbal feedback: "I want to talk about [specific issue and date]. Here is what the standard is: [standard]. What do you need to hit that?" Agree on the change and the date you will check.', [['Done', 'end-note']]),
+      s2: n('say', 'Firm and fair: "We talked about this on [date]. It happened again on [date]. These students are paying for results, so I need this fixed. If I see it again, I will have to look at changing tutors for [Student]." Send the same message in writing in your own chat with them so there is a record.', [['Done', 'end-note']]),
+      s3: n('say', 'Do not wait. Tell Sahib today with your notes (dates, what you said). Take the lead on the family\'s side: offer a tutor swap for the affected students and follow the swap steps. Sahib decides whether the tutor continues with other students.', [['Go to the swap steps', 'swap'], ['Done', 'end']], { warn: 'You never remove a tutor on your own. Sahib decides. But you always protect the student first: offer the swap.' }),
+      swap: n('link', 'Open: Swap steps', [], { flow: 'swap-process' }),
+      'end-note': n('end', 'Step recorded.', [], { log: 'Record the step number, the date, what you said, and the check date. Tell Sahib at step 2.' }),
+      end: n('end', 'Escalated.', [], { log: 'Record that you told Sahib, the date, and what you decided for each affected student.' })
+    }
+  };
+
+  P.flows['tutor-growth'] = {
+    title: 'Raise, bonus and recognition for tutors', module: 'manage',
+    when: 'A tutor is doing great, or asks about a raise, or has a student with a big result.',
+    keywords: 'tutor raise bonus pay recognition reward 25 results student improvement retain top tutor ask',
+    start: 'what',
+    nodes: {
+      what: n('ask', 'What is the situation?', [['A tutor asked for a raise', 'ask'], ['A tutor is excelling and you want to reward them', 'reward'], ['A tutor is reliable and still at the starting rate', 'bump']]),
+      ask: n('say', '"Thank you for asking, I appreciate you being direct. Raises and bonuses are tied to reliability and student results. Let me look at how your students are doing and take it to Sahib. I will come back to you by [date]."', [['Continue', 'notes']], { warn: 'Never promise a raise. Pay is Sahib\'s decision.' }),
+      notes: n('do', 'Prepare for Sahib: how long they have been with us, reliability (late, missed, logging), family and student feedback, and student results (before and after scores). Send it to him in a short note.', [['Done', 'end']]),
+      reward: n('do', 'Tell Sahib with the specifics: the tutor, the student result, the quote from the family if you have one. Thank the tutor personally and specifically.', [['Done', 'end']]),
+      bump: n('do', 'Starting rate goes to about $25 after the tutor shows professionalism and reliability, fast replies, and good mannerisms with families. Recommend the bump to Sahib with your notes. Bonuses and raises after that follow student success, like a score going from a C to an A.', [['Done', 'end']]),
+      end: n('end', 'Passed to Sahib.', [], { log: 'Record the tutor, why, the evidence, and the date you told Sahib.' })
+    }
+  };
+
+  P.flows['tutor-capacity'] = {
+    title: 'Tutor overloaded, finals or need a break', module: 'manage',
+    when: 'A tutor says they have too many students, finals are coming, they are burnt out, or need a pause.',
+    keywords: 'tutor overloaded too many students finals break pause capacity burnout busy exams reduce hours',
+    start: 'listen',
+    nodes: {
+      listen: n('say', '"Thank you for telling me early, that helps a lot. Tell me what is going on: how many students, what is coming up, and what you need."', [['They explained', 'type']]),
+      type: n('ask', 'What do they need?', [['A short break (finals, travel) of 1 to 2 weeks', 'short'], ['Fewer students long term', 'fewer'], ['They want to stop completely', 'stop']]),
+      short: n('say', '"Totally fine. Here is the plan: I will arrange a substitute for [dates], and you tell me what each student needs covered. After [date] you are back. Please tell the families nothing yet, I will do it."', [['Plan the cover', 'sub']]),
+      sub: n('link', 'Open: Cover a missed session', [], { flow: 'sub-coverage' }),
+      fewer: n('say', '"Understood. Let us decide which student is the best one to move. We will do it carefully with a proper handoff so the family does not feel it."', [['Go to the swap steps', 'swap']]),
+      swap: n('link', 'Open: Swap steps', [], { flow: 'swap-process' }),
+      stop: n('link', 'Open: A tutor can no longer continue', [], { flow: 'tutor-reassign' })
     }
   };
 
