@@ -57,6 +57,7 @@ var CSM_PLAYBOOK = (function () {
     { id: 'problems', title: 'Fixing problems', icon: '🛠️', blurb: 'Grades, tutor fit, scheduling, effort, and when stories do not match.', flows: ['grades-flat', 'tutor-fit', 'scheduling', 'effort', 'mismatch', 'tutor-quit'] },
     { id: 'hard', title: 'Hard calls', icon: '🔥', blurb: 'Upset parents, refund requests, cancellations, escalations.', flows: ['upset-parent', 'refund', 'cancel', 'discount', 'escalation'] },
     { id: 'hours', title: 'Hours and growth', icon: '📈', blurb: 'Low hours, renewals, testimonials.', flows: ['low-hours', 'testimonial'] },
+    { id: 'assign', title: 'Assigning tutors and swaps', icon: '🔁', blurb: 'Find a tutor for a new family, swaps, a tutor leaving, covering a missed session.', flows: ['assign-student', 'no-tutor', 'swap-process', 'tutor-reassign', 'sub-coverage'] },
     { id: 'tutors', title: 'Tutor hiring', icon: '🧑‍🏫', blurb: 'Screening call, audition video, the guide, the onboarding call, and assigning the first student.', flows: ['tutor-screen', 'audition-review', 'tutor-guide', 'tutor-onboarding-call', 'tutor-assign'] }
   ];
 
@@ -553,6 +554,92 @@ var CSM_PLAYBOOK = (function () {
       portal: n('do', 'In the portal assign the tutor to the student so the student appears in the tutor\'s account. Confirm the tutor can see the student. Confirm the diagnostic is assigned.', [['Done', 'first']]),
       first: n('say', 'Tell the tutor: "Please schedule your first session in the group chat today. Before the session, review their material and prepare a short diagnostic and lesson plan. After the session, upload your notes, assign homework and log the session." Then tell the family: "Your tutor is [Tutor]. They will reach out to schedule your first session, and I will check in right after."', [['Done', 'end']]),
       end: n('end', 'Student assigned.', [], { log: 'Record: the tutor, the student, the date of the first session, and set a reminder to check in with the family and the tutor right after session 1 (see the first session check-in).' })
+    }
+  };
+
+  /* ---------- ASSIGNING TUTORS AND SWAPS ---------- */
+  P.flows['assign-student'] = {
+    title: 'A family closed: find and assign their tutor', module: 'assign',
+    when: 'Sahib says a family closed (paid). You start from the student and find the right tutor.',
+    keywords: 'new student closed assign tutor find tutor match waiting list onboarding form new family start',
+    start: 'facts',
+    nodes: {
+      facts: n('do', 'Gather from the portal and the onboarding form: course (exact variant like AB or BC), grade, gender, time zone, preferred days and times, hours purchased, next test date, struggles. If the family has not filled out the onboarding form yet, nudge them in the group chat and move on with what you know.', [['I have the facts', 'shortlist']], { tip: 'Only treat a family as closed when Sahib says they closed. Never assign for a family still deciding.' }),
+      shortlist: n('do', 'Build a shortlist of 2 to 3 tutors. Must be ALL true: same gender as the student, teaches that subject and is comfortable with it, availability fits the student, has room (new tutors: one student, two at most), and can commit to all the hours. Prefer tutors with good reliability and results. Prefer a straightforward match for a brand new tutor.', [['I have a shortlist', 'any'], ['Nobody fits', 'none']]),
+      any: n('say', 'Message the first tutor: "I have a new student, [grade] in [course], [hours] hours. They are in [time zone] and prefer [days and times]. Their main need is [struggle]. Are you comfortable with this subject and can you commit to the full program, starting about [date]?"', [['Tutor says yes', 'go'], ['Tutor says no', 'next'], ['No reply in a few hours', 'next']], { tip: 'Do not wait long. Message the next tutor on the shortlist if there is no reply within a few hours.' }),
+      next: n('do', 'Move to the next tutor on your shortlist and message them the same way. If you run out of tutors, go to "No tutor available".', [['Another tutor said yes', 'go'], ['Ran out of tutors', 'none']]),
+      none: n('link', 'Open: No tutor available', [], { flow: 'no-tutor' }),
+      go: n('link', 'Open: Assign them (trimmed form, group chat, intro video)', [], { flow: 'tutor-assign' })
+    }
+  };
+
+  P.flows['no-tutor'] = {
+    title: 'No tutor available for a student', module: 'assign',
+    when: 'Nobody on the shortlist fits or has room.',
+    keywords: 'no tutor available waiting hiring pipeline delay wait family subject gender recruit',
+    start: 'tell',
+    nodes: {
+      tell: n('do', 'Tell Sahib right away: the student, course, gender, time zone, availability and how long they have been waiting. He decides whether to recruit for it or relax a requirement. You never relax gender or subject comfort on your own.', [['Sahib knows', 'family']], { warn: 'Do not assign a tutor who is not comfortable with the subject, or a different gender, just to fill the spot.' }),
+      family: n('say', 'Be honest and early with the family: "Quick update: we are matching [Student] with the best tutor for [course]. I want to make sure it is the right fit, so we should have your tutor confirmed by [day]. I will message you the moment I have them. Is there anything about the time or day that is flexible?"', [['Family answered', 'recruit']], { tip: 'Give a real date and keep it. Silence is what upsets families. Update them by the date even if the news is "still working on it".' }),
+      recruit: n('do', 'Recruit for it: send the need to the hiring pipeline (applicants from ads, Indeed, Handshake, Nikhil) with the exact subject, gender and time zone. Ask current tutors if they know someone. Watch for audition videos for that subject.', [['Recruiting is moving', 'check']]),
+      check: n('do', 'Check again every day. When a tutor is found, run the tutor hiring flow and then assign. If the wait passes the date you gave the family, tell them before they ask.', [['Found a tutor', 'assign']]),
+      assign: n('link', 'Open: Assign them', [], { flow: 'tutor-assign' })
+    }
+  };
+
+  P.flows['swap-process'] = {
+    title: 'Swap a student to a new tutor (full steps)', module: 'assign',
+    when: 'A tutor swap is approved: the family asked, the student is uncomfortable, or you decided after repeated issues.',
+    keywords: 'swap tutor change new tutor replacement transfer handoff old tutor hours guarantee game plan notes',
+    start: 'why',
+    nodes: {
+      why: n('ask', 'Why is the swap happening?', [['Family or student not happy', 'family'], ['Tutor cannot continue', 'tutor'], ['I decided after repeated issues', 'perf']]),
+      family: n('say', 'To the family: "Absolutely, we will switch tutors. I will find someone who is a better fit for [what was not working], and I will introduce them in the group chat within 24 hours. Everything we have done so far transfers, so [Student] does not start over."', [['Continue', 'hours']], { warn: 'Do not make the family feel it is a problem. Never blame the old tutor.' }),
+      tutor: n('say', 'To the family: "Quick update: [Tutor] is no longer able to continue. I have already lined up a replacement who [credentials], and here is the plan so there is no gap." Never give the real reason beyond "no longer able to continue".', [['Continue', 'hours']]),
+      perf: n('say', 'To the family: "I have been looking at how the sessions are going, and I want to move [Student] to a tutor who is a stronger fit. I am introducing them in the group chat within 24 hours. The game plan and notes transfer over." Tell Sahib you made this call.', [['Continue', 'hours']]),
+      hours: n('ask', 'How many sessions did the student complete with the old tutor?', [['3 or fewer (inside the guarantee)', 'g3'], ['More than 3', 'g4']]),
+      g3: n('say', 'Tell the family: "You are inside our tutor fit guarantee. The hours from those first sessions go back into your hour bank." Then tell Sahib so he can apply it. Confirm to the family when it is done.', [['Continue', 'replace']], { warn: 'Hours go back to the bank. Never say refund or cash.' }),
+      g4: n('say', 'Tell the family: "A tutor change is available at any time. The earlier hours stay used, but the new tutor starts with all the notes and the game plan, so you lose no progress." If they push back on hours, do not argue. Say "I will bring this to Sahib today" and tell him.', [['Continue', 'replace']]),
+      replace: n('do', 'Find the replacement with the match checklist: same gender, availability fits, comfortable with the subject, can commit to the remaining hours. Confirm a clear yes from the new tutor before telling the family their name. Ask the new tutor: "Can you take [Student] for the full remaining hours, starting [date]?"', [['New tutor said yes', 'handoff'], ['Nobody available', 'none']]),
+      none: n('link', 'Open: No tutor available', [], { flow: 'no-tutor' }),
+      handoff: n('do', 'Handoff: 1) Ask the old tutor for brief notes: where the student is, strengths, weak spots, upcoming tests, homework status (the portal notes also transfer). 2) Create a WhatsApp chat with the old tutor and new tutor so the old tutor can pass anything important. 3) Send the new tutor the trimmed form and the game plan. 4) In the portal reassign the student to the new tutor, check the hours bank is correct, and make sure the diagnostic and homework carry over. 5) Thank the old tutor. Make sure every session they logged is approved so they are paid.', [['Handoff done', 'intro']], { warn: 'Never forget to pay the old tutor for logged sessions. Never let the old tutor and the family message each other privately.' }),
+      intro: n('do', 'In the existing family group chat: add the new tutor, post the new tutor\'s intro video, and have them propose a first session time within 24 hours. Remove the old tutor from the family chat after the handoff.', [['Done', 'followup']]),
+      followup: n('say', 'After the first session with the new tutor: ask the family "How did it go? Is [Student] comfortable?" and the student "Did it feel good? Anything you would change?" Check in with the tutor too. If it is still not right, a second swap is okay, no questions asked.', [['Done', 'end']]),
+      end: n('end', 'Swap complete.', [], { log: 'Record: reason in the family\'s words, sessions with the old tutor, whether the guarantee applied, the new tutor, the date of the first session, hours bank adjustment, and that you told Sahib.' })
+    }
+  };
+
+  P.flows['tutor-reassign'] = {
+    title: 'A tutor can no longer continue (all their students)', module: 'assign',
+    when: 'A tutor leaves, goes quiet, has an emergency, or is let go. They may have one student or several. Work fast so no student has a gap.',
+    keywords: 'tutor leaving quit emergency pause ghost no response reassign students multiple coverage sub handoff gap',
+    start: 'count',
+    nodes: {
+      count: n('do', 'List every student the tutor has: name, course, hours left, next test or finals date, time zone, gender and the next scheduled session. Put the students with upcoming tests or sessions this week at the top. Tell Sahib immediately with this list.', [['I have the list', 'cover']], { tip: 'Do this first, in minutes. The list is the whole plan.' }),
+      cover: n('ask', 'Does any student have a session in the next 7 days?', [['Yes', 'sub'], ['No', 'plan']]),
+      sub: n('link', 'Open: Cover a missed session (substitute)', [], { flow: 'sub-coverage' }),
+      plan: n('do', 'For each student, run the match checklist (same gender, availability, subject comfort, can commit to all remaining hours). It is okay to give one new tutor two students, but not their hardest cases. If one tutor can take several students with the same needs, good.', [['I have a plan for each student', 'tell']]),
+      tell: n('say', 'Tell each family BEFORE they notice a gap: "Quick update: [Tutor] is no longer able to continue. I have already lined up [New Tutor], who [credentials]. [Student] will have a session on [date] and nothing is lost: the game plan and all notes transfer." Never give the real reason. Never blame the tutor.', [['Families told', 'pay']], { warn: 'Never tell the family the tutor quit, was fired, or was unreliable.' }),
+      handoff: n('link', 'Open: Swap steps (handoff, portal, intro, follow up)', [], { flow: 'swap-process' }),
+      pay: n('do', 'Make sure every session the old tutor logged is approved and paid. If they stopped responding, still check what they logged and tell Sahib.', [['Done', 'end']]),
+      end: n('end', 'All students covered.', [], { log: 'Record each student, their new tutor, the date of their next session, and that every family was told. Tell Sahib it is done.' })
+    }
+  };
+
+  P.flows['sub-coverage'] = {
+    title: 'Cover a missed session (substitute tutor)', module: 'assign',
+    when: 'The tutor is sick, has an emergency, or cannot make a session and the student should not miss it, especially before a test.',
+    keywords: 'substitute sub cover missed session sick emergency cancel tutor absent log session sid',
+    start: 'time',
+    nodes: {
+      time: n('ask', 'How much notice do you have, and is a test coming up?', [['Test within a week, or the session is today or tomorrow', 'urgent'], ['More than a few days, no test', 'resched']]),
+      resched: n('say', 'Ask the tutor to reschedule in the group chat within the same week. Rescheduling a day here or there is fine. If it becomes a pattern, treat it as a reliability problem and tell Sahib.', [['Done', 'end']]),
+      urgent: n('do', 'Find a substitute: a Northstar tutor who teaches that subject (and ideally same gender as the student, or at least comfortable for the student) and is free at that time. Ask clearly: "Can you cover [Student] for [date and time], about [length]? Topic: [what the session should cover]."', [['A sub said yes', 'brief'], ['No sub available', 'family-reschedule']]),
+      brief: n('do', 'Brief the sub: send the trimmed form, the next topic or test, and where the last session ended (from the tutor or the portal notes). The sub joins the group chat for the session only, or you introduce them there.', [['Sub is briefed', 'family']]),
+      family: n('say', 'Tell the family: "Quick update: [Tutor] is not able to make [date], so [Sub] will cover so [Student] does not miss anything before [test]. They are fully briefed. [Tutor] will be back for the next session."', [['Done', 'log']]),
+      'family-reschedule': n('say', 'Tell the family honestly: "[Tutor] cannot make [date]. I am working on a substitute, and if I cannot find one we will reschedule within the week. I will confirm by [time]." Then confirm by that time.', [['Done', 'end']]),
+      log: n('do', 'Afterward make sure the substitute logs the session (topic "Substitute session"), and that Sahib approves it so the sub is paid and the student\'s hours are used correctly. Tell Sahib which students were subbed and the date.', [['Done', 'end']], { warn: 'The hours still count for the student, and the sub gets paid for the logged time. The original tutor is not paid for that session.' }),
+      end: n('end', 'Covered.', [], { log: 'Record the date, the student, who subbed, the length, and that it was logged and sent to Sahib to approve.' })
     }
   };
 
