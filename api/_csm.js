@@ -132,7 +132,7 @@ export function computeCsm(data, now = new Date()) {
     if (remaining != null && remaining <= RENEWAL_HOURS && (!lastRen || new Date(lastRen.created_at).getTime() + 14 * DAY <= t0))
       logTodo({ owner_id: c.id, name: c.name, label: `Renewal check-in: ${remaining} hours left. Time to re-up (tag Sahib to close).` }, 'renewal', { overdue_days: 0, remaining });
     if (tutorId) { const v = (activeTutors[tutorId] ||= { created, names: [] }); v.names.push(c.name); v.created = Math.min(v.created, created); }
-    clients.push({ id: c.id, name: c.name, parent_name: c.parent_name, contact: c.contact, subject: c.subject || (st?.subjects || []).join(', '), timezone: c.timezone || st?.timezone || null,
+    clients.push({ id: c.id, portal_student_id: c.portal_student_id || null, name: c.name, parent_name: c.parent_name, contact: c.contact, subject: c.subject || (st?.subjects || []).join(', '), timezone: c.timezone || st?.timezone || null,
       availability: c.availability, notes: c.notes, linked: !!st, tutor_id: tutorId, tutor: tn[tutorId] || null, hours: { total, used, remaining, low: remaining != null && remaining < LOW_HOURS },
       sessions: sess.length, steps: rows, left: plain.length + open.filter(r => r.survey).length, meet_points: pts, meets_done: gotMeet, last_family: lastFam ? iso(new Date(lastFam.created_at).getTime()) : null,
       history: logs.slice(0, 30).map(l => ({ kind: l.kind, label: LOG_KINDS[l.kind]?.label, meet_hours: l.meet_hours, ok: l.ok, confidence: l.confidence, details: l.details || {}, fields: LOG_KINDS[l.kind]?.fields || [], by: l.done_by, at: l.created_at })) });

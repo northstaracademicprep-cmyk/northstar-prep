@@ -310,6 +310,7 @@ function csmClientCard(c, isOpen) {
       <div class="adm-card-meta">${_csmEsc(c.subject||'')} · Tutor: <b>${_csmEsc(c.tutor||'not matched')}</b>${h.remaining!=null?` · ${h.remaining} of ${h.total} hrs left`:h.total?` · ${h.total} hrs`:''}</div></div>
       ${c.left?_chip(c.left+' steps left'):_chip('all done')}${h.remaining!=null&&h.remaining<=5?_chip('renewal',1):h.low?_chip('under 10 hrs',1):''}</div>
     <div id="csmD-${c.id}" style="display:${isOpen?'block':'none'};margin-top:.6rem">
+      ${c.portal_student_id?`<button style="${_csmBtn};margin-bottom:.6rem" onclick="openStudentProfile('${c.portal_student_id}')">Open full profile</button>`:''}
       ${c.parent_name||c.contact?`<div style="font-size:.78rem;color:#374151"><b>Parent:</b> ${_csmEsc([c.parent_name,c.contact].filter(Boolean).join(' · '))}</div>`:''}
       ${c.availability?`<div style="font-size:.78rem;color:#374151"><b>Availability:</b> ${_csmEsc(c.availability)}</div>`:''}${c.timezone?`<div style="font-size:.78rem;color:#374151"><b>Time zone:</b> ${_csmEsc(c.timezone)}</div>`:''}
       ${c.meet_points.length?`<div style="font-size:.78rem;color:#374151;margin-top:.2rem"><b>Google Meet reviews at:</b> ${c.meet_points.map(p=>c.meets_done.some(g=>Math.abs(g-p)<.01)?'✅ '+p:p).join(' · ')} hrs</div>`:''}

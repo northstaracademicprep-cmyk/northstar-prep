@@ -4,10 +4,11 @@
 import { RUBRIC, rubricSummary, qualifiedSubjects, HOURS_PER_STUDENT, scoreMatch, slotsLeft } from './_tutor-rules.js';
 import { sb, sbEnv, cors, sendMail, esc, ADMIN_EMAIL } from './_sb.js';
 import { computeCsm, stepDef, LOG_KINDS } from './_csm.js';
+import { loadStudentProfile } from './_profile.js';
 
 const HUB_URL = 'https://gamma.app/docs/Northstar-Tutor-Hub-Your-Complete-Onboarding-Guide-vmvwl4l8iyxyg9s';
 const MANAGER_ACTIONS = ['login', 'list', 'set_status', 'score', 'call', 'video_decision', 'approve', 'matches', 'assign', 'set_gender', 'board', 'board_set', 'students', 'tutors', 'email_tutor_form'];
-const CSM_ACTIONS = ['csm_list', 'csm_pick', 'csm_add_client', 'csm_add_candidate', 'csm_update', 'csm_task', 'csm_log', 'csm_archive', 'csm_activity'];
+const CSM_ACTIONS = ['csm_list', 'csm_pick', 'csm_add_client', 'csm_add_candidate', 'csm_update', 'csm_task', 'csm_log', 'csm_archive', 'csm_activity', 'student_profile'];
 const STATUSES = ['applied', 'dq', 'audition_pending', 'quiz_pending', 'quiz_failed', 'video_review', 'call_pending', 'approved', 'rejected'];
 
 export default async function handler(req, res) {
@@ -40,6 +41,10 @@ export default async function handler(req, res) {
     if (action === 'staff_list' || action === 'staff_add' || action === 'staff_set_active') {
       if (isMgr) return res.status(403).json({ error: 'Not allowed' });
       return res.status(200).json(await staffAdmin(env, action, b));
+    }
+    if (action === 'student_profile') {
+      if (!/^[0-9a-f-]{36}$/i.test(String(b.id || ''))) return res.status(400).json({ error: 'Bad id' });
+      return res.status(200).json(await loadStudentProfile(env, b.id, role === 'admin'));
     }
     if (CSM_ACTIONS.includes(action)) return res.status(200).json(await csm(env, action, b, staff?.name || 'CSM'));
     if (action === 'students') return res.status(200).json(await mgrStudents(env));
