@@ -414,16 +414,28 @@ var CSM_PLAYBOOK = (function () {
   };
 
   P.flows['testimonial'] = {
-    title: 'Ask for a testimonial or referral', module: 'hours',
-    when: 'A family is happy: great result, grade jump, or they said "heck yes" on a check-in. Never ask when there is an open problem.',
-    keywords: 'testimonial review referral happy success story video quote',
+    title: 'Collect a testimonial (live interview call)', module: 'hours',
+    when: 'A family is happy: great result, grade jump, finished a program, or a "heck yes" on a check-in. Always collect it live on a short recorded call, not by voice note.',
+    keywords: 'testimonial review referral happy success story video interview live call record quote feedback',
     start: 'confirm',
     nodes: {
-      confirm: n('ask', 'Is the family genuinely happy right now (no open problems, a real win)?', [['Yes', 'ask'], ['Not sure', 'wait']], { warn: 'Never ask while something is unresolved.' }),
+      confirm: n('ask', 'Is the family genuinely happy right now, with no open problems and a real win (test score, grade jump, finished hours)?', [['Yes', 'ask'], ['Not sure or something is open', 'wait']], { warn: 'Never ask while something is unresolved.', tip: 'Best moments: right after a great test result, at the end of a program, or on the check-in where they say "heck yes".' }),
       wait: n('end', 'Wait. Fix the issue first, then ask.', []),
-      ask: n('say', '"I am so happy to hear that. [Student] worked really hard. Would you be open to sharing a few sentences about your experience? It really helps other families find us, and we would be so grateful. Even a short text or voice note is perfect."', [['They say yes', 'collect'], ['They say no or not now', 'end']], { tip: 'Keep it light. Never push. A no is fine.' }),
-      collect: n('say', '"Wonderful. Just tell me in your own words: what was going on before, what changed, and how [Student] feels now. I will write down what you say and send it to you to approve before anyone sees it."', [['Done', 'end']]),
-      end: n('end', 'Done.', [], { log: 'Record the quote word for word (only what they said, never rewrite it), tell Sahib it exists, and never share it without their approval.' })
+      ask: n('say', '"I am so happy to hear that. [Student] worked really hard. We would love to capture it in your own words, because it helps other families who are where you were. Would you be open to a quick 15 minute call with [Student] and you, where I ask a few questions? It is just a relaxed conversation, nothing scripted. What day this week works?"', [['They say yes', 'schedule'], ['They only want something quick (voice note or text)', 'fallback'], ['They say no or not now', 'end']], { tip: 'Keep it light. Never push. A no is fine.' }),
+      fallback: n('say', '"Of course, that works too. Just tell me in your own words: what was going on before, what changed, and how [Student] feels now. If you ever have time for a quick call, that is even better, because we can catch the full story."', [['Done', 'end-fallback']], { tip: 'A live interview always gets a better result than a voice note. Offer the call first, use this only if they decline.' }),
+      schedule: n('do', 'Book the call and tell Sahib so he can join and run it, or run it yourself. Make sure the call is RECORDED (Fathom) and BOTH the student and the parent are on. Tell them to be on camera if possible. Let the family know it is recorded and what it will be used for. Get a clear yes on that before you start.', [['Call is booked', 'open']], { warn: 'Always get their permission to record and use it before the call starts.' }),
+      open: n('say', 'Open warmly: "Thank you both for doing this. I am just going to ask a few questions, answer honestly, there are no wrong answers, and good and bad feedback are both useful. We are recording this so we can share it with other families, only with your okay."', [['Start the questions', 'q1']]),
+      q1: n('ask', 'Q1. The overall feeling: "How did you feel about the program overall? How was your experience working with [Tutor]?"', [['Next', 'q2']], { tip: 'Ask it, then stop talking. Let the student answer first, then the parent. If an answer is short, say "Tell me more about that."' }),
+      q2: n('ask', 'Q2. The result: "Tell me about your results. How is school going, what was your most recent test score, and how many tests have you taken so far?"', [['Next', 'q3']], { tip: 'Get a real number: the grade, test score or AP score. If they say "100 on my first test", ask "Wow, how did that feel?"' }),
+      q3: n('ask', 'Q3. Before and after: "What was your situation before we started, and what is different now? What gaps did you not realize you had?"', [['Next', 'q4']], { tip: 'This is the most valuable answer. Ask follow ups: "When did you first realize that?" and "What did the program change for you?"' }),
+      q4: n('ask', 'Q4. How it works: "If a friend were joining, how would you describe a typical session? How was the time commitment, and what advice would you give them?"', [['Next', 'q5']]),
+      q5: n('ask', 'Q5. Homework and platform: "How was the homework, a good amount or too much? What did you think of the portal, the practice tools and the weekly emails?"', [['Next', 'q6']]),
+      q6: n('ask', 'Q6. The tutor: "How was [Tutor] as a tutor? What did they do best? Is there anything they could have done better, any criticism at all?"', [['Next', 'q7']], { tip: 'Always ask for criticism. It makes the praise believable, and you learn something. Pass anything useful to the tutor, word for word.' }),
+      q7: n('ask', 'Q7. Parent turn: "[Parent], how do you feel about the investment now? What did you see change in [Student], like ownership, accountability or attitude?"', [['Next', 'q8']]),
+      q8: n('ask', 'Q8. Looking ahead: "What is coming up next, like your next test or class? Would you recommend Northstar to other families, and what would you tell them?"', [['Finish the call', 'close']]),
+      close: n('say', '"Thank you both, this was so helpful. We are going to share the best parts only with your okay. I will message you in the group chat what we plan to use, and you can approve it."', [['Done', 'end']]),
+      end: n('end', 'Interview complete.', [], { log: 'Make sure the recording is saved. Tell Sahib it exists (date, student, parent) and what the highlight quotes were. Never share a clip or quote until the family approves it in the group chat.' }),
+      'end-fallback': n('end', 'Voice note or text collected.', [], { log: 'Record the quote word for word (only what they said, never rewrite it), tell Sahib it exists, and never share it without their approval. Try for a live call next time.' })
     }
   };
 
