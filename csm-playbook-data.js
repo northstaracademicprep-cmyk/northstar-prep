@@ -621,7 +621,7 @@ var CSM_PLAYBOOK = (function () {
       plan: n('do', 'For each student, run the match checklist (same gender, availability, subject comfort, can commit to all remaining hours). It is okay to give one new tutor two students, but not their hardest cases. If one tutor can take several students with the same needs, good.', [['I have a plan for each student', 'tell']]),
       tell: n('say', 'Tell each family BEFORE they notice a gap: "Quick update: [Tutor] is no longer able to continue. I have already lined up [New Tutor], who [credentials]. [Student] will have a session on [date] and nothing is lost: the game plan and all notes transfer." Never give the real reason. Never blame the tutor.', [['Families told', 'pay']], { warn: 'Never tell the family the tutor quit, was fired, or was unreliable.' }),
       handoff: n('link', 'Open: Swap steps (handoff, portal, intro, follow up)', [], { flow: 'swap-process' }),
-      pay: n('do', 'Make sure every session the old tutor logged is approved and paid. If they stopped responding, still check what they logged and tell Sahib.', [['Done', 'end']]),
+      pay: n('do', 'Make sure every session the old tutor logged is approved and paid. If they stopped responding, still check what they logged and tell Sahib.', [['Now run the swap steps for each student', 'handoff'], ['All students are already handed off', 'end']]),
       end: n('end', 'All students covered.', [], { log: 'Record each student, their new tutor, the date of their next session, and that every family was told. Tell Sahib it is done.' })
     }
   };
