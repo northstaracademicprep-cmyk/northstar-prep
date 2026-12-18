@@ -57,7 +57,7 @@ var CSM_PLAYBOOK = (function () {
     { id: 'problems', title: 'Fixing problems', icon: '🛠️', blurb: 'Grades, tutor fit, scheduling, effort, and when stories do not match.', flows: ['grades-flat', 'tutor-fit', 'scheduling', 'effort', 'mismatch', 'tutor-quit'] },
     { id: 'hard', title: 'Hard calls', icon: '🔥', blurb: 'Upset parents, refund requests, cancellations, escalations.', flows: ['upset-parent', 'refund', 'cancel', 'discount', 'escalation'] },
     { id: 'hours', title: 'Hours and growth', icon: '📈', blurb: 'Low hours, renewals, testimonials.', flows: ['low-hours', 'testimonial'] },
-    { id: 'tutors', title: 'Tutor hiring and management', icon: '🧑‍🏫', blurb: 'Coming next: hiring calls, onboarding call, performance and quality control.', flows: [], soon: true }
+    { id: 'tutors', title: 'Tutor hiring', icon: '🧑‍🏫', blurb: 'Screening call, audition video, the guide, the onboarding call, and assigning the first student.', flows: ['tutor-screen', 'audition-review', 'tutor-guide', 'tutor-onboarding-call', 'tutor-assign'] }
   ];
 
   /* ---------- CHECK-INS ---------- */
@@ -436,6 +436,115 @@ var CSM_PLAYBOOK = (function () {
       close: n('say', '"Thank you both, this was so helpful. We are going to share the best parts only with your okay. I will message you in the group chat what we plan to use, and you can approve it."', [['Done', 'end']]),
       end: n('end', 'Interview complete.', [], { log: 'Make sure the recording is saved. Tell Sahib it exists (date, student, parent) and what the highlight quotes were. Never share a clip or quote until the family approves it in the group chat.' }),
       'end-fallback': n('end', 'Voice note or text collected.', [], { log: 'Record the quote word for word (only what they said, never rewrite it), tell Sahib it exists, and never share it without their approval. Try for a live call next time.' })
+    }
+  };
+
+  /* ---------- TUTOR HIRING ---------- */
+  P.flows['tutor-screen'] = {
+    title: 'Step 1: Quick screening call with a tutor applicant', module: 'tutors',
+    when: 'An applicant came in from an ad, Indeed, Handshake or a referral. Call before anything else. About 10 minutes.',
+    keywords: 'tutor hiring screening call applicant interview base questions ap score availability commitment audition video first call',
+    start: 'open',
+    nodes: {
+      open: n('say', '"Hi [Applicant], this is [Your name] from Northstar Academic Prep. Thanks for applying. Is now still a good time for a quick 10 minute call? I will ask a few basic questions, tell you how the job works, and if it feels like a fit, the next step is a short intro video."', [['They have time', 'q1'], ['Not a good time', 'resched']], { tip: 'Goal of this call: confirm they are a real, reliable person who can commit through AP season. You are vetting quickly. There are thousands of people who can tutor, so only move forward the ones who take it seriously.' }),
+      resched: n('end', 'Reschedule within 24 hours and confirm by text.', [], { log: 'Note the applicant name, source and the new call time.' }),
+      q1: n('ask', 'Q1. "Tell me a little about yourself. Where do you go to school, what is your major, and what year are you?"', [['Answered, clear and professional', 'q2'], ['Very short, unclear, or unprofessional', 'flag']], { tip: 'Listen to how they talk: clear, polite, confident. Stuttering, mumbling or one word answers are a flag, not a no.' }),
+      flag: n('say', 'Probe once: "Tell me a bit more about that." If they are still very short or low energy, note it and continue. You will judge more on the video.', [['Continue', 'q2']]),
+      q2: n('ask', 'Q2. "Which AP or Honors classes can you tutor? What did you score on those AP exams, or what grade did you get in the class?"', [['Strong scores (5s, 4s, A grades) in subjects we need', 'q3'], ['Weak scores or unsure', 'weak']], { tip: 'Most needed: AP Calc AB/BC, AP Precalc, Physics, Chem. Always ask the score. If they say something vague, ask for the exact number.' }),
+      weak: n('say', '"Thanks for being honest. We usually look for strong scores in the subjects you teach. Is there a subject where you scored a 5 or 4?"', [['They have a stronger subject', 'q3'], ['No strong subject', 'pass']]),
+      q3: n('ask', 'Q3. "Have you tutored before? How long, and what was your approach when a student was stuck?"', [['Has experience, explains a method', 'q4'], ['No experience but strong and eager', 'q4'], ['No clear method', 'q4']], { tip: 'Note the answer word for word. No experience is okay if they are sharp and professional. We train the method.' }),
+      q4: n('ask', 'Q4. "Do you have an iPad or digital writing device with a stylus? Tutoring is online and you need to write out problems live."', [['Yes, iPad and stylus', 'q5'], ['Tablet or touchscreen laptop', 'q5'], ['No', 'noipad']], { warn: 'No digital writing device = cannot tutor math or science here.' }),
+      noipad: n('say', '"Digital writing is required for most of our subjects. Can you get access to one before starting? Let me know and we can pick this up again."', [['They can get one', 'q5'], ['They cannot', 'pass']]),
+      q5: n('ask', 'Q5. THE BIG ONE: "Our students sign up for 30 to 60 hours of tutoring spread over several months. Can you commit through AP exam season, until about May or June, with no long gaps? Is that a heck yes?"', [['A confident yes', 'q6'], ['Hesitation, "maybe", exams or trips coming', 'commit-probe'], ['No', 'pass']], { tip: 'This is the number one reason tutors fail. A tutor who quits at hour 15 causes refunds and bad reviews. You need a "heck yes", not a "probably".', warn: 'If you hear any uncertainty, dig. Do not move them forward on a maybe.' }),
+      'commit-probe': n('say', '"Thank you for being honest. What is coming up in your schedule: finals, a job, travel, activities? What would make you need to pause?"', [['No real conflict, they commit', 'q6'], ['Real conflicts (finals gaps, travel weeks)', 'pass-soft']]),
+      q6: n('ask', 'Q6. "What days and times are you usually free? What time zone are you in? Are you comfortable with later evening sessions, up to around 10:30 PM your time, for West Coast students?"', [['Good availability, flexible', 'q7'], ['Very limited', 'q7']], { tip: 'Our students are mostly in Pacific, Central and Eastern time zones. Flexible evenings makes someone much more useful.' }),
+      q7: n('ask', 'Q7. "Roughly how many hours a week can you do? We usually start new tutors with one student, about 3 to 5 hours a week."', [['3 to 5 hours or more', 'q8'], ['Less than 3', 'q8']]),
+      q8: n('say', 'Pay and close of the call: "The starting rate is [rate, usually $23 an hour]. It goes up with reliability and when your students improve. Any questions about the job?"', [['Next', 'decide']], { warn: 'Never promise a specific raise date. Pay is Sahib\'s decision. Stick to the starting rate he approved.' }),
+      decide: n('ask', 'How did the call go?', [['Strong. Move to the audition video', 'advance'], ['Not sure, need to see the video first', 'advance'], ['Not a fit', 'pass'], ['Fine but timing is off, keep warm', 'pass-soft']]),
+      advance: n('say', '"Great, here is the next step. Please record a short intro video, about 1 to 2 minutes, and send it to this number. Say your name, your school and major, which subjects you tutor, and why you want to work with students. It is not a lesson, just us seeing how you come across. Hold the phone at eye level, good lighting, and smile."', [['Done', 'end']], { tip: 'No mini lesson. We only want to see how they carry themselves. Tell them the video is the next step and nothing else is required yet.' }),
+      pass: n('say', '"Thank you for your time and for applying. At this time we are looking for tutors who [match our current needs]. We will keep your info and reach out if something opens up. Best of luck."', [['Done', 'end-pass']]),
+      'pass-soft': n('say', '"Thank you, this was really helpful. Your schedule is tough for the next few months, so let us reconnect in [month]. I will keep your info on file."', [['Done', 'end-pass']]),
+      end: n('end', 'Applicant moves to the audition video.', [], { log: 'In the Tutor Hiring tab: name, school and major, subjects and scores, experience (their words), iPad yes/no, availability and time zone, hours per week, commitment answer (confident or hesitant), and your gut rating 1 to 5.' }),
+      'end-pass': n('end', 'Not moving forward (or kept warm).', [], { log: 'Record the reason briefly in the Tutor Hiring tab. Do not tell the applicant details beyond the script.' })
+    }
+  };
+
+  P.flows['audition-review'] = {
+    title: 'Step 2: Review the audition video', module: 'tutors',
+    when: 'An applicant sent their intro video. Decide quickly, within a day.',
+    keywords: 'audition video intro review rubric camera angle professionalism energy stutter vet quickly decision',
+    start: 'watch',
+    nodes: {
+      watch: n('do', 'Watch the whole video once. You are judging how they carry themselves in front of a family, not their teaching. Score each item yes or no: 1) Clear, confident voice 2) Smiling and friendly, good energy 3) Camera at eye level, face well lit (not looking down at a phone on a table) 4) Quiet background, no sniffling or distractions 5) Professional appearance and language 6) Said name, school and major, subjects 7) Would YOU trust them with your own child.', [['I scored it', 'result']], { tip: 'Parents pay a lot for this program. The tutor is the product. If you would feel uneasy putting them in front of a family, say no.' }),
+      result: n('ask', 'What did the video show?', [['5 or more yes, clearly professional', 'good'], ['Good person, but something fixable (angle, lighting, energy)', 'fix'], ['Low energy, unclear, sloppy, or unprofessional', 'no']]),
+      good: n('say', 'Move forward. Text the applicant: "Hi [Applicant], great video, thanks. Next step is our Northstar Tutor Guide. I am sending it now. Please read it carefully. After that we will book your onboarding call, about 30 minutes, and if everything looks good we will get you started."', [['Go to send the guide', 'guide-link']]),
+      fix: n('say', 'One chance to fix it: "Thanks for the video, you did well. One quick thing: please re-record with the phone held at eye level and good lighting, and smile and be high energy. First impressions with families matter a lot. Send it back when ready."', [['They re-record, and it is good', 'good'], ['They do not respond within 2 days', 'end-pass']], { tip: 'Do not accept the same problem twice. If they cannot follow a simple instruction here, they will not follow it with a family.' }),
+      no: n('say', '"Thank you for taking the time to apply and send the video. We have decided to go with other candidates for now. We will keep your info and reach out if something opens up. Best of luck."', [['Done', 'end-pass']]),
+      'guide-link': n('link', 'Open: Step 3: Send the guide and book the onboarding call', [], { flow: 'tutor-guide' }),
+      'end-pass': n('end', 'Not moving forward.', [], { log: 'Mark the applicant as passed in the Tutor Hiring tab with a short reason.' })
+    }
+  };
+
+  P.flows['tutor-guide'] = {
+    title: 'Step 3: Send the Tutor Guide and book the onboarding call', module: 'tutors',
+    when: 'The audition video passed. Send the guide, then book the onboarding call.',
+    keywords: 'tutor guide gamma hub review send book onboarding call schedule next step',
+    start: 'send',
+    nodes: {
+      send: n('say', 'Text or email: "Hi [Applicant], great video. The next step is our Northstar Tutor Guide, which explains how we tutor, what we expect, and how the platform works: https://gamma.app/docs/Northstar-Tutor-Hub-Your-Complete-Onboarding-Guide-vmvwl4l8iyxyg9s . Please read it carefully, watch the example lessons, and write down any questions. On the onboarding call I will ask what you remember. When are you free for a 30 minute call in the next 2 days?"', [['Sent', 'book']], { tip: 'The guide does a lot of the teaching. On the call you check they actually read it.' }),
+      book: n('do', 'Book the onboarding call (30 minutes, video on) with Sahib or whoever runs it. Confirm the day, time and time zone in writing, and send the meeting link. If they have not replied in 2 days, send one reminder, then drop them.', [['Call is booked', 'prep']]),
+      prep: n('do', 'Before the call: open their Tutor Hiring entry, re-read your screening notes, and have the list of waiting students and their availability ready. Tell Sahib the call time so he can attend or approve the hire after.', [['Done', 'end']]),
+      end: n('end', 'Onboarding call is booked.', [], { log: 'Record the call date and time, the time zone, and that the guide was sent.' })
+    }
+  };
+
+  P.flows['tutor-onboarding-call'] = {
+    title: 'Step 4: Onboarding call and hiring decision', module: 'tutors',
+    when: 'The applicant read the guide and the call is booked. About 30 minutes. This is where you confirm commitment and get them hired.',
+    keywords: 'tutor onboarding call commitment hire hired pay rate ipad ai prep log sessions group chat whatsapp intro video expectations sop hours',
+    start: 'open',
+    nodes: {
+      open: n('say', '"Hi [Tutor], thanks for joining. This call is straightforward: I will go over our expectations and boundaries and answer your questions. If everything checks out, we will talk next steps and get you started."', [['Continue', 'recall']]),
+      recall: n('ask', 'Check they read the guide: "Give me a high level of what you remember from the Northstar Tutor Guide. How would you explain our approach back to me?"', [['They explain it well', 'method'], ['Vague, did not read it', 'noread']], { tip: 'A good answer: proactive tutoring, diagnosing weaknesses before each session, the 5 step method, never asking the student "what do you want to work on today".' }),
+      noread: n('say', '"I need you to go through the guide properly before we continue, because it is the core of how we work. Let us reschedule for [tomorrow] once you have read it."', [['Done', 'end-resched']], { warn: 'Do not hire someone who has not read the guide.' }),
+      method: n('say', 'Reinforce: "Exactly. We are proactive. Students already do not know what they are struggling with, so you never show up asking what they want to work on. You get their syllabus, calendar and onboarding info ahead of time, find the weak spots, and build the plan before the session." Then ask: "How would you plan a first lesson for a new student?"', [['Good plan (diagnose, build lesson, practice)', 'device'], ['Weak plan', 'coach']]),
+      coach: n('say', 'Coach once: "The first session should include a short diagnostic of what they know, then a plan for the next few sessions based on the syllabus and upcoming tests. Does that make sense?" If they cannot adjust, note it.', [['Continue', 'device']]),
+      device: n('ask', 'Confirm tools: "Do you have an iPad or digital writing device with a stylus? Tutoring is digital, and you join from your laptop for the camera and your iPad for the whiteboard."', [['Yes', 'commit'], ['No', 'nodevice']]),
+      nodevice: n('say', '"Digital writing is required for math and science. Can you get one before the first session?"', [['Yes, will have it', 'commit'], ['No', 'end-no']]),
+      commit: n('say', 'THE COMMITMENT: "All of our students sign up for 30 to 60 hours, spread over several months. Most students do 2 sessions a week of about 1.5 hours, with 3 to 4 in exam or finals week. The worst outcome is you quitting at hour 15, because the student built trust with you and we lose them and get a refund and bad review. Do you have your next semester schedule planned out? Can you commit, heck yes, through AP exam season, May to June?"', [['A clear, confident yes', 'gaps'], ['Hesitation or maybe', 'probe'], ['No', 'end-no']], { warn: 'Never hire on a maybe. A confident yes only.' }),
+      probe: n('say', '"Tell me what is making you unsure. Finals, a job, travel, something else?" If it is solvable (a short break and a sub), note it. If it is a real gap in the next 4 to 6 months, do not hire now.', [['Resolved, confident yes', 'gaps'], ['Not resolved', 'end-no']]),
+      gaps: n('say', 'Gaps and reschedules: "Rescheduling a day here and there is fine, and a sub is possible for a short pause, but no hard stops and no two or three week gaps. If something comes up, tell us right away."', [['Continue', 'avail']]),
+      avail: n('ask', 'Availability: "What does your schedule look like from now until May? Which days and times? Are you comfortable with later sessions, up to about 10:30 PM your time, for West Coast students? How many hours a week can you do?"', [['Gave days, times and hours', 'pay']], { tip: 'Write it all down. A typical student is about 3 hours a week with homework and planning. We label it 5 hours per student to be safe and start new tutors with one student, maybe two.' }),
+      pay: n('say', 'Pay: "Your starting rate is [rate, usually $23 an hour]. It goes up to about $25 fairly quickly if you are reliable, respond fast, schedule proactively and get the job done. After that raises are tied to student results, like a student going from a C to an A."', [['They accept', 'ai'], ['They ask for more', 'pay-up']], { warn: 'You do not negotiate. If they ask for more: "I will take that to Sahib and let you know." Pay is his decision.' }),
+      'pay-up': n('say', '"I hear you. I will take that to Sahib and get back to you today. In the meantime, are you good to move forward at the starting rate while he reviews it?"', [['Yes', 'ai'], ['No', 'end-hold']]),
+      ai: n('say', 'Prep time: "Use AI for lesson planning, slides, practice problems and grading. Session prep should only be about 10 to 15 minutes per hour of tutoring, or 20 to 25 percent of session time. Check everything for accuracy. If prep grows past that when you have more students, tell us and we can pay for it."', [['Continue', 'duties']]),
+      duties: n('say', 'Duties outside the session: "After EVERY session: upload your materials and notes, assign homework, and log the session, right away. We only pay for sessions you log. Sessions come to us for approval and we pay every Sunday. Text us your hours for the week. Also grade homework quickly, schedule proactively, and keep the family updated. We do not micromanage, so reliability and fast replies are everything."', [['Continue', 'comm']]),
+      comm: n('say', 'Communication: "All communication with the student and parent stays in the group chat on WhatsApp with you, me or the team, the parent and the student. No direct messaging. If a parent or student messages you directly, send them back to the group chat and let us know. It is not a big deal, we just always need to see what is happening. Please also record sessions through Fathom, and test it the day before, because new tutors sometimes hit glitches."', [['Continue', 'intro']]),
+      intro: n('say', 'Intro video: "When I create the group chat, you will send a short intro video, like the one you made. Say your name, school and major, and that you are excited to work with them, and paste your availability. Only say things that are true about you."', [['Continue', 'hire']]),
+      hire: n('ask', 'Decision time. Does this tutor meet ALL criteria: read the guide, has iPad, confident commitment through AP season, availability that works, professional on camera?', [['Yes, all clear', 'hire-yes'], ['No or unsure', 'end-no']], { tip: 'If you are unsure, do not hire. Tell Sahib and let him decide. It is easier to say no now than to replace a tutor at hour 15.' }),
+      'hire-yes': n('say', '"Great. Welcome to the team, we are excited to work with you. Within a few minutes you will get an email with your platform access and your access key. There will not be students in it until I assign them. Please re-watch the platform walkthrough video."', [['Go to the hire steps', 'steps']]),
+      steps: n('do', 'Do now, in this order: 1) Add them in the Tutor Hiring tab and create the tutor profile with their rate, subjects and AP scores (Sahib approves the rate). 2) Send the welcome email with the Tutor Hub link, portal link and their login code in ONE email. 3) Confirm they got it and can log in. 4) Check you have their WhatsApp number and send them a first text. 5) Tell Sahib they are hired.', [['Done', 'assign-link']], { warn: 'The welcome email is one email with the Tutor Hub link, the portal link and the tutor login code together. Not separate follow ups.' }),
+      'assign-link': n('link', 'Open: Step 5: Assign their first student', [], { flow: 'tutor-assign' }),
+      'end-no': n('say', '"Thank you for your time. Based on what we discussed, we are not going to move forward right now. We appreciate it and we will keep your info on file."', [['Done', 'end-pass']]),
+      'end-hold': n('end', 'On hold for Sahib.', [], { log: 'Tell Sahib the applicant name, the pay ask in their words, and that you promised an answer today.' }),
+      'end-resched': n('end', 'Rescheduled.', [], { log: 'Record that they had not read the guide and the new call time.' }),
+      'end-pass': n('end', 'Not hired.', [], { log: 'Mark passed in the Tutor Hiring tab with a short reason.' })
+    }
+  };
+
+  P.flows['tutor-assign'] = {
+    title: 'Step 5: Assign the first student and start', module: 'tutors',
+    when: 'A tutor is hired and waiting for students, or a student needs a new tutor.',
+    keywords: 'assign student match tutor first student group chat intro video trimmed form onboarding form swap handoff start session',
+    start: 'match',
+    nodes: {
+      match: n('do', 'Pick the student: 1) Subject the tutor can teach (check their scores). 2) Time zone and availability line up. 3) Comfort and personality: match as closely as you can (for example a girl student with a female tutor if possible). 4) Start new tutors with ONE student, two at most. 5) Prefer a student who is straightforward (schedule, show up, homework) for a first student. Never give a brand new tutor your hardest case.', [['I picked a student', 'confirm']], { tip: 'Always get a clear yes from the tutor that they can take the student for the full hours.' }),
+      confirm: n('say', 'Call or text the tutor first: "I have [Student], [grade] in [course], [hours] hours. They are in [time zone] and prefer [days and times]. Can you take them for the full program, starting [date]? Their main need is [struggle]."', [['Tutor says yes', 'form'], ['Tutor says no', 'match']]),
+      form: n('do', 'Send the tutor the TRIMMED onboarding form: student name, grade, school, preferred contact, contact notes, time zone, preferred days and times, scheduling notes, subjects, teacher, current and target grade, next test date, struggles. NEVER send the student email or phone, parent info, how they heard about us, or other notes. One email per student, subject "Onboarding form: [Student]". No intro email.', [['Sent', 'chat']], { warn: 'Never share parent or student contact details. All contact goes through the group chat.' }),
+      chat: n('do', 'Create the group chat on WhatsApp with the tutor, the parent, the student and you. Post a short welcome message and have the tutor post their intro video, then suggest a first session time. If this is a tutor swap, also create a chat with the old tutor and new tutor so the old tutor can hand over anything that matters.', [['Chat is live', 'portal']]),
+      portal: n('do', 'In the portal assign the tutor to the student so the student appears in the tutor\'s account. Confirm the tutor can see the student. Confirm the diagnostic is assigned.', [['Done', 'first']]),
+      first: n('say', 'Tell the tutor: "Please schedule your first session in the group chat today. Before the session, review their material and prepare a short diagnostic and lesson plan. After the session, upload your notes, assign homework and log the session." Then tell the family: "Your tutor is [Tutor]. They will reach out to schedule your first session, and I will check in right after."', [['Done', 'end']]),
+      end: n('end', 'Student assigned.', [], { log: 'Record: the tutor, the student, the date of the first session, and set a reminder to check in with the family and the tutor right after session 1 (see the first session check-in).' })
     }
   };
 
