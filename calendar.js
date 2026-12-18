@@ -87,7 +87,8 @@
 .nscal-chip.done{background:#dcfce7;color:#166534;border-color:#bbf7d0}
 .nscal-chip.oh{background:#c9a03a;color:#0f2044;border-color:#c9a03a}
 .nscal-chip.cancel{background:#f1f5f9;color:#94a3b8;border-color:#e2e8f0;text-decoration:line-through}
-.nscal-more{font-size:.62rem;color:#64748b;font-weight:700;padding-left:.2rem}
+.nscal-more{font-size:.62rem;color:#0f2044;font-weight:800;padding:.1rem .3rem;background:#eef2f7;border:1px solid #cbd5e1;border-radius:5px;cursor:pointer;font-family:inherit;text-align:left;width:100%}
+.nscal-more:hover{background:#dbe4f0}
 .nscal-panel{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:1rem 1.1rem;margin-bottom:1rem}
 .nscal-panel h4{margin:0 0 .6rem;font-size:.85rem;color:#0f2044}
 .nscal-row{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;padding:.55rem 0;border-top:1px solid #f1f5f9}
@@ -224,12 +225,33 @@
       const items = (map[k] || []).filter(e => !(e.t === 'l' && (map[k] || []).some(o => o.t === 's' && o.x.student_id === e.x.student_id && o.x.status === 'completed')));
       items.sort((a, b) => (a.t === 's' ? a.x.starts_at : k) < (b.t === 's' ? b.x.starts_at : k) ? -1 : 1);
       const shown = items.slice(0, 3).map(e => chip(e)).join('');
-      const more = items.length > 3 ? `<div class="nscal-more">+${items.length - 3} more</div>` : '';
+      S.dayItems = S.dayItems || {}; S.dayItems[k] = items;
+      const more = items.length > 3 ? `<button class="nscal-more" data-day="${k}">+${items.length - 3} more</button>` : '';
       cells += `<div class="nscal-cell${d.getMonth() !== m ? ' dim' : ''}${k === todayK ? ' today' : ''}"><div class="nscal-num">${d.getDate()}</div>${shown}${more}</div>`;
     }
     document.getElementById('nscalBody').innerHTML = `<div class="nscal-grid">${cells}</div>`;
     document.querySelectorAll('#nscalBody [data-sid]').forEach(b => { b.onclick = () => openDetail(b.dataset.sid); });
     document.querySelectorAll('#nscalBody [data-oid]').forEach(b => { b.onclick = () => openOH(b.dataset.oid); });
+    document.querySelectorAll('#nscalBody [data-day]').forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); openDay(b.dataset.day); }; });
+  }
+
+  /* every session on one day, opened from the "+N more" button */
+  function openDay(k) {
+    const items = (S.dayItems && S.dayItems[k]) || [];
+    const parts = k.split('-'); const dd = parts.length === 3 ? new Date(+parts[0], +parts[1] - 1, +parts[2]) : new Date(k);
+    const staff = S.o.role !== 'student';
+    const rows = items.map((e, i) => {
+      const x = e.x;
+      if (e.t === 'o') return `<div class="nscal-row"><div class="grow"><div class="t1">${esc(fmtTime(new Date(x.starts_at)))} · Office hours</div></div><button class="nscal-btn sm" data-i="${i}">Open</button></div>`;
+      const stu = S.names[x.student_id] || 'Student', tut = S.tutorNames[x.tutor_id] || '';
+      const who2 = S.o.role === 'student' ? (tut || 'Tutor') : stu + (tut && S.o.role === 'admin' ? ' with ' + tut : '');
+      if (e.t === 'l') return `<div class="nscal-row"><div class="grow"><div class="t1">✓ ${esc(who2)} · ${esc(String(x.duration_hours || ''))}h</div><div class="t2">Logged session${x.topic ? ' · ' + esc(x.topic) : ''}</div></div></div>`;
+      const d = new Date(x.starts_at);
+      const st = x.status === 'scheduled' ? '' : `<span class="nscal-badge">${esc(x.status)}</span>`;
+      return `<div class="nscal-row"><div class="grow"><div class="t1">${esc(fmtTime(d))} · ${x.duration_minutes} min · ${esc(who2)}</div><div class="t2">${esc(x.topic || 'Tutoring session')}</div></div>${st}<button class="nscal-btn sm" data-i="${i}">Open</button></div>`;
+    }).join('');
+    const o = modal(fmtDay(dd) + ' · ' + items.length + ' session' + (items.length === 1 ? '' : 's'), `<div style="max-height:60vh;overflow:auto">${rows || '<div class="nscal-empty">Nothing on this day.</div>'}</div>`);
+    o.querySelectorAll('[data-i]').forEach(b => { b.onclick = () => { const e = items[+b.dataset.i]; closeModal(); if (e.t === 'o') openOH(e.x.id); else openDetail(e.x.id); }; });
   }
 
   function chip(e) {
