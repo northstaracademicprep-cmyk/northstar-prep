@@ -1598,7 +1598,7 @@ async function bootStaffPortal(staffRole, name) {
   const shell = document.getElementById('adminShell');
   shell.style.display = 'block';
   // Staff see only their own sections. Everything else in the admin sidebar is hidden.
-  const keep = staffRole === 'csm' ? ['csm-today','csm-students','csm-tutors'] : ['mgr-tutors','tutor-pipeline','match-students','status-board'];
+  const keep = staffRole === 'csm' ? ['csm-today','csm-students','csm-tutors','csm-playbook'] : ['mgr-tutors','tutor-pipeline','match-students','status-board'];
   shell.querySelectorAll('.adm-nav-item, .adm-nav-label').forEach(n => {
     const show = n.classList.contains('staff-nav') && (n.classList.contains('adm-nav-label') ? staffRole === 'csm' : keep.includes(n.dataset.id));
     n.style.display = show ? '' : 'none';
@@ -14544,7 +14544,7 @@ function showAdminSection(id) {
   if (id !== 'adm-messages' && _activeMsgCtx) _unsubscribeMessages();
   document.querySelectorAll('.adm-nav-item').forEach(n => n.classList.toggle('active', n.dataset.id === id));
   document.getElementById('admTopbarTitle').textContent =
-    {'csm-activity':'CSM Activity', 'csm-today':'To Do', 'csm-students':'Students', 'csm-tutors':'Tutor Hiring', 'mgr-tutors':'Tutor Directory', approvals:'Pending Approvals', enrollments:'Enrollment Requests', students:'My Students', tutors:'My Tutors', billing:'Hours & Billing', 'tutor-mgmt':'Tutor Management', 'tutor-pipeline':'Tutor Hiring', 'match-students':'Match Students', 'status-board':'Student Status', 'staff-access':'Staff Access', review:'Review Queue', 'seed-bank':'Seed Bank', 'weekly-reports':'Weekly Reports', 'adm-messages':'Messages', calendar:'Calendar', 'office-hours':'Office Hours'}[id] || id;
+    {'csm-activity':'CSM Activity', 'csm-today':'To Do', 'csm-playbook':'Playbook', 'csm-students':'Students', 'csm-tutors':'Tutor Hiring', 'mgr-tutors':'Tutor Directory', approvals:'Pending Approvals', enrollments:'Enrollment Requests', students:'My Students', tutors:'My Tutors', billing:'Hours & Billing', 'tutor-mgmt':'Tutor Management', 'tutor-pipeline':'Tutor Hiring', 'match-students':'Match Students', 'status-board':'Student Status', 'staff-access':'Staff Access', review:'Review Queue', 'seed-bank':'Seed Bank', 'weekly-reports':'Weekly Reports', 'adm-messages':'Messages', calendar:'Calendar', 'office-hours':'Office Hours'}[id] || id;
   // Full-bleed layout for messages, restore padding for other sections
   const admContent = document.querySelector('.adm-content');
   if (admContent) admContent.style.padding = id === 'adm-messages' ? '0' : '';
@@ -14558,6 +14558,7 @@ function showAdminSection(id) {
   else if (id === 'billing')      buildAdminBilling();
   else if (id === 'tutor-mgmt')   buildAdminTutorMgmt();
   else if (id === 'csm-today')    buildCsmTodo();
+  else if (id === 'csm-playbook') buildCsmPlaybook();
   else if (id === 'csm-students') { window._csmOpenId = null; buildCsmStudents(); }
   else if (id === 'csm-activity') buildCsmActivity();
   else if (id === 'csm-tutors')   { window._csmOpenId = null; buildCsmTutors(); }
@@ -16658,6 +16659,7 @@ async function loadAdminConvo(studentId, studentName) {
         <div class="adm-nav-item staff-nav" style="display:none" data-id="csm-today" onclick="showAdminSection('csm-today')"><span class="adm-nav-icon">📌</span> To Do</div>
         <div class="adm-nav-item staff-nav" style="display:none" data-id="csm-students" onclick="showAdminSection('csm-students')"><span class="adm-nav-icon">🎓</span> Students</div>
         <div class="adm-nav-item staff-nav" style="display:none" data-id="csm-tutors" onclick="showAdminSection('csm-tutors')"><span class="adm-nav-icon">🧑‍🏫</span> Tutor Hiring</div>
+        <div class="adm-nav-item staff-nav" style="display:none" data-id="csm-playbook" onclick="showAdminSection('csm-playbook')"><span class="adm-nav-icon">📖</span> Playbook</div>
         <div class="adm-nav-item staff-nav" style="display:none" data-id="mgr-tutors" onclick="showAdminSection('mgr-tutors')"><span class="adm-nav-icon">👨‍🏫</span> Tutor Directory</div>
         <div class="adm-nav-item staff-nav" style="display:none" data-id="tutor-pipeline" onclick="showAdminSection('tutor-pipeline')"><span class="adm-nav-icon">🧭</span> Ad Applicants</div>
         <div class="adm-nav-item staff-nav" style="display:none" data-id="match-students" onclick="showAdminSection('match-students')"><span class="adm-nav-icon">🤝</span> Match Students</div>
@@ -16677,6 +16679,7 @@ async function loadAdminConvo(studentId, studentName) {
         <div class="adm-nav-item" data-id="tutor-pipeline" onclick="showAdminSection('tutor-pipeline')"><span class="adm-nav-icon">🧭</span> Tutor Hiring</div>
         <div class="adm-nav-item" data-id="match-students" onclick="showAdminSection('match-students')"><span class="adm-nav-icon">🤝</span> Match Students</div>
         <div class="adm-nav-item" data-id="csm-activity" onclick="showAdminSection('csm-activity')"><span class="adm-nav-icon">📋</span> CSM Activity</div>
+        <div class="adm-nav-item" data-id="csm-playbook" onclick="showAdminSection('csm-playbook')"><span class="adm-nav-icon">📖</span> CSM Playbook</div>
         <div class="adm-nav-item" data-id="staff-access" onclick="showAdminSection('staff-access')"><span class="adm-nav-icon">🔑</span> Staff Access</div>
         <div class="adm-nav-item" data-id="status-board" onclick="showAdminSection('status-board')"><span class="adm-nav-icon">✅</span> Student Status</div>
         <div class="adm-nav-item" data-id="adm-messages" onclick="showAdminSection('adm-messages')">
@@ -17028,5 +17031,7 @@ Return ONLY the raw JSON. No text before or after.</pre>
 <script src="/calendar.js"></script>
 <script src="/fulltest.js"></script>
 <script src="/tutor-admin-ui.js"></script>
+<script src="/csm-playbook-data.js"></script>
+<script src="/csm-playbook-ui.js"></script>
 </body>
 </html>
