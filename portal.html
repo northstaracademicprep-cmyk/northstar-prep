@@ -16050,6 +16050,7 @@ async function buildAdminTutors() {
               onmouseover="this.style.color='#ef4444'" onmouseout="this.style.color='#cbd5e1'" title="Remove tutor">✕</button>
           </div>
           <div style="font-size:.78rem;color:#64748b;margin:.6rem 0 .5rem;padding:.4rem .6rem;background:#f8fafc;border-radius:7px;border:1px solid #e5e7eb">📚 ${subjects}</div>
+          <div style="margin-bottom:.5rem"><button onclick="openTutorProfile('${t.id}')" style="font-size:.72rem;font-weight:700;padding:.3rem .7rem;border-radius:7px;cursor:pointer;border:1.5px solid #0f2044;background:#fff;color:#0f2044">Full profile</button></div>
           <div style="display:flex;gap:.6rem;flex-wrap:wrap">
             <div class="adm-stat-chip" style="background:#ecfdf5;color:#065f46">${approved.length} sessions approved</div>
             <div class="adm-stat-chip" style="background:#eff6ff;color:#1e40af">${totalHrs.toFixed(1)}h logged</div>
@@ -17035,5 +17036,6 @@ Return ONLY the raw JSON. No text before or after.</pre>
 <script src="/csm-playbook-data.js"></script>
 <script src="/csm-playbook-ui.js"></script>
 <script src="/student-profile-ui.js"></script>
+<script src="/tutor-profile-ui.js"></script>
 </body>
 </html>

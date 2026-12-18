@@ -140,3 +140,112 @@ export async function loadStudentProfile(env, id, isAdmin, now = new Date()) {
   const logs = client ? await sb(env, 'GET', `csm_log?owner_kind=eq.client&owner_id=eq.${enc(client.id)}&select=*&order=created_at.desc&limit=40`) : [];
   return buildStudentProfile({ student, tutor: tutors?.[0] || null, onboarding: ob, client, sessions, homework, logs }, now, isAdmin);
 }
+
+/* ---------------- TUTOR PROFILE ---------------- */
+export function buildTutorProfile(d, now = new Date(), isAdmin = false) {
+  const t = d.tutor;
+  const students = d.students || [];
+  const sessions = (d.sessions || []).slice().sort((a, b) => String(b.session_date).localeCompare(String(a.session_date)));
+  const hw = d.homework || [];
+  const names = d.names || {};
+  const approved = sessions.filter(x => x.approved !== false);
+  const unapproved = sessions.filter(x => x.approved === false);
+  const hrs = a => round1(a.reduce((n, x) => n + (Number(x.duration_hours) || 0), 0));
+  const last30 = approved.filter(x => daysSince(x.session_date, now) <= 30);
+  const last7 = approved.filter(x => daysSince(x.session_date, now) <= 7);
+  const lastSess = approved[0] || null;
+  const sinceLast = lastSess ? daysSince(lastSess.session_date, now) : null;
+  const firstSess = approved[approved.length - 1] || null;
+
+  // logging reliability: days between the session and when the tutor logged it
+  const lags = sessions.slice(0, 30).map(x => x.created_at ? Math.max(0, (new Date(x.created_at).getTime() - new Date(x.session_date).getTime()) / DAY) : null).filter(v => v != null);
+  const avgLag = lags.length ? round1(lags.reduce((a, b) => a + b, 0) / lags.length) : null;
+  const lateLogged = lags.filter(v => v >= 3).length;
+
+  // grading speed
+  const submitted = hw.filter(h => h.submitted_at);
+  const waiting = submitted.filter(h => !h.graded_at && h.status !== 'graded' && daysSince(h.submitted_at, now) >= 3);
+  const gradedFast = submitted.filter(h => h.graded_at).map(h => (new Date(h.graded_at).getTime() - new Date(h.submitted_at).getTime()) / DAY);
+  const avgGrade = gradedFast.length ? round1(gradedFast.reduce((a, b) => a + b, 0) / gradedFast.length) : null;
+
+  const roster = students.map(s => {
+    const mine = approved.filter(x => x.student_id === s.id);
+    const since = mine[0] ? daysSince(mine[0].session_date, now) : null;
+    const left = round1((Number(s.hours_total) || 0) - (Number(s.hours_used) || 0));
+    let level = 'green', note = 'On track';
+    if (!mine.length && (Number(s.hours_total) || 0) > 0) { level = 'yellow'; note = 'No sessions yet'; }
+    else if (since != null && since >= 14) { level = 'red'; note = `No session in ${since} days`; }
+    else if (since != null && since >= 8) { level = 'yellow'; note = `Last session ${since} days ago`; }
+    else if ((Number(s.hours_total) || 0) > 0 && left <= 5) { level = 'yellow'; note = `${left} hrs left`; }
+    return { id: s.id, name: s.name, subjects: s.subjects || [], grade: s.grade, hours_left: left, hours_total: Number(s.hours_total) || 0, last_session: mine[0] ? day(mine[0].session_date) : null, days_since: since, sessions: mine.length, level, note };
+  });
+  const redN = roster.filter(r => r.level === 'red').length;
+
+  const flags = [];
+  const red = x => flags.push({ level: 'red', text: x });
+  const yellow = x => flags.push({ level: 'yellow', text: x });
+  const green = x => flags.push({ level: 'green', text: x });
+  const max = Number(t.max_students) || null;
+  if (max && roster.length > max) red(`Over capacity (${roster.length} of ${max} students)`);
+  else if (max && roster.length === max) yellow(`At capacity (${roster.length} of ${max})`);
+  else if (max && roster.length < max) green(`Room for ${max - roster.length} more student${max - roster.length === 1 ? '' : 's'}`);
+  if (redN) red(`${redN} student${redN === 1 ? '' : 's'} with no session in 14+ days`);
+  if (roster.length && !lastSess) yellow('Has students but no sessions logged yet');
+  if (unapproved.length) yellow(`${unapproved.length} session${unapproved.length === 1 ? '' : 's'} waiting for approval`);
+  if (avgLag != null && avgLag > 2) yellow(`Logs sessions late (avg ${avgLag} days after)`);
+  else if (avgLag != null && lags.length >= 5) green(`Logs sessions on time (avg ${avgLag} days)`);
+  if (waiting.length) yellow(`${waiting.length} submission${waiting.length === 1 ? '' : 's'} ungraded for 3+ days`);
+  else if (avgGrade != null && avgGrade <= 2) green(`Grades fast (avg ${avgGrade} days)`);
+  if (!t.bio) yellow('No bio on profile');
+  if (!(t.subjects_can_teach || []).length) yellow('No subjects listed');
+  if (!t.availability_schedule && !t.availability_days) yellow('No availability on file');
+  if (!roster.length && !sessions.length) green('Available for a first student');
+  if (roster.length && !redN && !waiting.length && !unapproved.length) green('All students on track');
+  const status = flags.some(f => f.level === 'red') ? 'attention' : flags.some(f => f.level === 'yellow') ? 'watch' : 'good';
+
+  // written summary
+  const parts = [];
+  const subj = list(t.subjects_can_teach);
+  parts.push(`${t.name}${t.school ? ` studies at ${t.school}` : ''}${t.major ? ` (${t.major})` : ''}${subj ? ` and teaches ${subj}` : ''}.`);
+  if (!roster.length) parts.push('No students assigned right now.');
+  else parts.push(`Currently has ${roster.length} student${roster.length === 1 ? '' : 's'}${max ? ` of ${max} max` : ''}${redN ? `, ${redN} of them overdue for a session` : ', all active'}.`);
+  if (approved.length) parts.push(`Has taught ${hrs(approved)} hours over ${approved.length} sessions${firstSess ? ` since ${day(firstSess.session_date)}` : ''}; ${hrs(last30)} hours in the last 30 days. Last session ${sinceLast === 0 ? 'was today' : sinceLast + ' days ago'}.`);
+  else parts.push('No approved sessions yet.');
+  if (avgLag != null) parts.push(`Logs sessions about ${avgLag} day${avgLag === 1 ? '' : 's'} after they happen${lateLogged ? ` (${lateLogged} of the last ${lags.length} were 3+ days late)` : ''}.`);
+  if (avgGrade != null) parts.push(`Grades homework in about ${avgGrade} days.`);
+
+  const out = {
+    id: t.id, name: t.name, code: t.code, email: t.email, school: t.school, major: t.major, gender: t.gender, timezone: t.timezone,
+    health: { status, flags }, summary: parts.join(' '),
+    profile: { bio: t.bio, experience: t.previous_experience || t.experience_notes, ap_scores: t.ap_scores, ap_courses: t.ap_courses_taken, sat: t.sat_score, subjects: t.subjects_can_teach || [], availability: t.availability_schedule || t.availability_days, weekly_hours: t.weekly_hours, max_students: max },
+    activity: { total_sessions: approved.length, total_hours: hrs(approved), hours_30d: hrs(last30), sessions_30d: last30.length, hours_7d: hrs(last7), last_session: lastSess ? day(lastSess.session_date) : null, days_since: sinceLast, first_session: firstSess ? day(firstSess.session_date) : null, unapproved: unapproved.length },
+    reliability: { avg_log_lag_days: avgLag, late_logged: lateLogged, sampled: lags.length, avg_grade_days: avgGrade, ungraded_waiting: waiting.length, graded: hw.filter(h => h.status === 'graded' || h.graded_at).length, assigned: hw.length },
+    roster,
+    sessions: sessions.slice(0, 25).map(x => ({ date: day(x.session_date), hours: Number(x.duration_hours) || 0, student: names[x.student_id] || 'Student', topic: x.topic, approved: x.approved !== false, logged_at: x.created_at })),
+  };
+  if (isAdmin) {
+    const rate = Number(t.hourly_rate) || null;
+    out.pay = { rate, hours_30d: hrs(last30), est_30d: rate ? Math.round(hrs(last30) * rate) : null, hours_total: hrs(approved), est_total: rate ? Math.round(hrs(approved) * rate) : null };
+  }
+  return out;
+}
+
+export async function loadTutorProfile(env, id, isAdmin, now = new Date()) {
+  const enc = encodeURIComponent;
+  const rows = await sb(env, 'GET', `tutors?id=eq.${enc(id)}&select=*`);
+  const tutor = rows?.[0];
+  if (!tutor) throw new Error('Tutor not found');
+  const [students, sessions, homework] = await Promise.all([
+    sb(env, 'GET', `students?tutor_id=eq.${enc(id)}&select=id,name,grade,subjects,hours_total,hours_used,status&order=name`),
+    sb(env, 'GET', `sessions?tutor_id=eq.${enc(id)}&select=id,student_id,session_date,duration_hours,topic,approved,created_at&order=session_date.desc&limit=1000`),
+    sb(env, 'GET', `homework?tutor_id=eq.${enc(id)}&select=id,student_id,status,submitted_at,graded_at,score,max_score&order=created_at.desc&limit=500`),
+  ]);
+  const active = (students || []).filter(s => !s.status || s.status === 'active');
+  const names = Object.fromEntries((students || []).map(s => [s.id, s.name]));
+  const missing = [...new Set((sessions || []).slice(0, 25).map(x => x.student_id))].filter(i => i && !names[i]);
+  if (missing.length) {
+    const more = await sb(env, 'GET', `students?id=in.(${missing.map(enc).join(',')})&select=id,name`);
+    (more || []).forEach(s => { names[s.id] = s.name; });
+  }
+  return buildTutorProfile({ tutor, students: active, sessions: sessions || [], homework: homework || [], names }, now, isAdmin);
+}
