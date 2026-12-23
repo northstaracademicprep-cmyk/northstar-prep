@@ -110,26 +110,83 @@ async function tpApprove(id) {
   } catch (e) { alert(e.message); }
 }
 
+const MS_STYLES = ['bubbly','high energy','calm','direct','structured','patient','funny'];
+const MS_NEEDS = ['anxious','unmotivated','high achieving','behind','fast paced'];
+const _msChip = (t, bg, fg) => `<span style="display:inline-block;background:${bg};color:${fg};border-radius:999px;padding:.12rem .55rem;font-size:.68rem;font-weight:600;margin:.1rem .2rem .1rem 0">${_tpEsc(t)}</span>`;
+let _msData = null;
+
 async function buildAdminMatchStudents() {
   const body = document.getElementById('admBody');
   let j;
   try { j = await tutorAdminApi({action:'matches'}); } catch (e) { body.innerHTML = `<div class="adm-error">${_tpEsc(e.message)}</div>`; return; }
-  const cap = j.capacity.length ? `<div class="adm-section-header">New tutors: slots left (4 hrs per student)</div><div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:1rem">${j.capacity.map(c=>`<span class="adm-stat-chip" style="background:${c.left?'#ecfdf5;color:#065f46':'#fef2f2;color:#991b1b'}">${_tpEsc(c.name)} · ${c.active}/${c.max} · ${c.left} left</span>`).join('')}</div>` : '';
-  body.innerHTML = cap + `<div class="adm-section-header">${j.students.length} student${j.students.length===1?'':'s'} without a tutor</div><div class="adm-list">${j.students.map(s=>`
-    <div class="adm-card"><div class="adm-card-top"><div class="adm-card-info"><div class="adm-card-name">${_tpEsc(s.name)}</div>
-      <div class="adm-card-meta">${_tpEsc((s.subjects||[]).join(', '))} · ${s.form_in?('Prefers '+_tpEsc((s.pref_days||[]).map(d=>d.slice(0,3)).join(', ')||'days not given')+(s.pref_times?' · '+_tpEsc(s.pref_times):'')):'<span style="color:#b45309">intake form not in yet</span>'}</div></div>
-      <select onchange="tpGender('student','${s.id}',this.value)" style="font-size:.72rem;padding:.2rem;border:1px solid #e2e8f0;border-radius:6px"><option value="">gender?</option>${['female','male','other'].map(g=>`<option ${s.gender===g?'selected':''}>${g}</option>`).join('')}</select></div>
-      ${s.suggestions.length ? s.suggestions.map(t=>`<div style="display:flex;align-items:center;gap:.6rem;margin-top:.5rem;padding:.5rem .7rem;background:#f8fafc;border-radius:8px">
-        <div style="flex:1;font-size:.78rem"><b>${_tpEsc(t.name)}</b> ${t.is_new?'<span style="font-size:.65rem;color:#065f46">new</span>':''}<div style="color:#64748b">${t.reasons.map(_tpEsc).join(' · ')}</div></div>
-        <button onclick="tpAssign('${s.id}','${t.tutor_id}','${_tpEsc(s.name).replace(/'/g,'')}','${_tpEsc(t.name).replace(/'/g,'')}')" style="background:#0f2044;color:#fff;border:none;border-radius:7px;padding:.35rem .8rem;font-size:.74rem;font-weight:700;cursor:pointer">Assign</button></div>`).join('')
-      : '<div style="margin-top:.5rem;font-size:.78rem;color:#b45309">No tutor covers this subject with open slots.</div>'}
-    </div>`).join('') || '<div style="padding:2rem;color:#64748b">Every active student has a tutor.</div>'}</div>`;
+  _msData = j;
+  const noProfile = j.capacity.filter(c => !c.profile_done);
+  const cap = `<div class="adm-section-header">Tutor capacity (a 3 hr/week student counts as ${j.hours_cost} hrs of the tutor's week)</div><div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:.6rem">${j.capacity.filter(c=>c.profile_done || c.active).map(c => {
+      const free = c.hours_left != null ? c.hours_left + ' hrs free' : (c.left != null ? c.left + ' slots' : c.active + ' students');
+      const ok = c.hours_left != null ? c.hours_left >= j.hours_cost : (c.left == null ? true : c.left > 0);
+      return `<span class="adm-stat-chip" style="background:${ok?'#ecfdf5;color:#065f46':'#fef2f2;color:#991b1b'}">${_tpEsc(c.name)} · ${c.active} student${c.active===1?'':'s'} · ${_tpEsc(free)}</span>`; }).join('')}</div>`
+    + (noProfile.length ? `<div style="font-size:.76rem;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:.45rem .7rem;margin-bottom:1rem"><b>${noProfile.length} tutor${noProfile.length===1?'':'s'} have not filled in their matching profile</b> (availability, capacity, commitment), so they rank lower or are missing: ${noProfile.map(c=>_tpEsc(c.name)).join(', ')}</div>` : '');
+  body.innerHTML = cap + `<div class="adm-section-header">${j.students.length} student${j.students.length===1?'':'s'} without a tutor</div><div class="adm-list">${j.students.map(msCard).join('') || '<div style="padding:2rem;color:#64748b">Every active student has a tutor.</div>'}</div>`;
+}
+
+function msTutorRow(s, t, good) {
+  const warn = (t.warnings||[]).map(w => _msChip(w, '#fffbeb', '#92400e')).join('');
+  const blk = (t.blocked||[]).map(w => _msChip(w, '#fee2e2', '#991b1b')).join('');
+  return `<div style="display:flex;align-items:center;gap:.6rem;margin-top:.5rem;padding:.5rem .7rem;background:${good?'#f8fafc':'#fafafa'};border-radius:8px;${good?'':'opacity:.85'}">
+    <div style="flex:1;font-size:.78rem"><b>${_tpEsc(t.name)}</b> ${good?`<span style="font-size:.65rem;color:#475569">score ${t.score}</span>`:''}${t.profile_done?'':' <span style="font-size:.65rem;color:#b45309">profile not filled in</span>'}
+      <div style="margin-top:.2rem">${(t.reasons||[]).map(r => _msChip(r, '#ecfdf5', '#065f46')).join('')}${warn}${blk}</div></div>
+    <button onclick="msAssign('${s.id}','${t.tutor_id}','${_tpEsc(s.name).replace(/'/g,'')}','${_tpEsc(t.name).replace(/'/g,'')}',${good?'false':'true'})" style="background:${good?'#0f2044':'#fff'};color:${good?'#fff':'#475569'};border:${good?'none':'1.5px solid #cbd5e1'};border-radius:7px;padding:.35rem .8rem;font-size:.74rem;font-weight:700;cursor:pointer">${good?'Assign':'Override'}</button></div>`;
+}
+function msCard(s) {
+  const p = s.match_prefs || {};
+  const has = (p.style||[]).length || (p.needs||[]).length || p.language || p.region || p.background || p.notes;
+  const prefLine = has ? `<div style="font-size:.74rem;color:#334155;margin-top:.3rem">Wants: ${[(p.style||[]).join(', '), p.language && ('speaks '+p.language), p.region, p.background, (p.needs||[]).length && ('good with '+p.needs.join(', ')), p.notes].filter(Boolean).map(_tpEsc).join(' · ')}</div>` : '';
+  return `<div class="adm-card" id="ms-${s.id}"><div class="adm-card-top"><div class="adm-card-info"><div class="adm-card-name">${_tpEsc(s.name)} ${s.gender?_msChip(s.gender,'#eff6ff','#1e40af'):''}</div>
+      <div class="adm-card-meta">${_tpEsc((s.subjects||[]).join(', '))} · ${_tpEsc(s.hours_total)} hrs · ${s.form_in?('Prefers '+_tpEsc((s.pref_days||[]).map(d=>d.slice(0,3)).join(', ')||'days not given')+(s.pref_times?' · '+_tpEsc(s.pref_times):'')):'<span style="color:#b45309">intake form not in yet</span>'}</div>${prefLine}</div>
+      <div style="display:flex;gap:.4rem;align-items:center"><select onchange="tpGender('student','${s.id}',this.value)" style="font-size:.72rem;padding:.2rem;border:1px solid #e2e8f0;border-radius:6px"><option value="">gender?</option>${['female','male','other'].map(g=>`<option ${s.gender===g?'selected':''}>${g}</option>`).join('')}</select>
+      <button onclick="msTogglePrefs('${s.id}')" style="background:#fff;border:1.5px solid #cbd5e1;border-radius:7px;padding:.25rem .6rem;font-size:.72rem;font-weight:700;cursor:pointer">What they want</button></div></div>
+      <div id="msp-${s.id}" style="display:none"></div>
+      ${s.suggestions.length ? s.suggestions.map(t => msTutorRow(s, t, true)).join('') : '<div style="margin-top:.5rem;font-size:.78rem;color:#b45309">No tutor passes every check for this student. See the blocked list below, or hire for this subject and time zone.</div>'}
+      ${s.others.length ? `<details style="margin-top:.5rem"><summary style="font-size:.74rem;color:#64748b;cursor:pointer">${s.others.length} blocked tutor${s.others.length===1?'':'s'} (why, and override)</summary>${s.others.map(t => msTutorRow(s, t, false)).join('')}</details>` : ''}
+    </div>`;
+}
+function msTogglePrefs(id) {
+  const el = document.getElementById('msp-'+id);
+  if (el.style.display !== 'none') { el.style.display = 'none'; return; }
+  const s = _msData.students.find(x => x.id === id), p = s.match_prefs || {};
+  const box = (name, list, sel) => list.map(x => `<label style="font-size:.74rem;margin-right:.6rem;white-space:nowrap"><input type="checkbox" name="${name}-${id}" value="${x}" ${sel.includes(x)?'checked':''}> ${x}</label>`).join('');
+  const inp = (k, ph, v) => `<input id="msf-${k}-${id}" value="${_tpEsc(v||'')}" placeholder="${ph}" style="flex:1;min-width:150px;padding:.35rem .5rem;border:1px solid #cbd5e1;border-radius:6px;font-size:.78rem">`;
+  el.style.display = 'block';
+  el.innerHTML = `<div style="margin-top:.6rem;padding:.7rem;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">
+    <div style="font-size:.72rem;font-weight:700;color:#334155;margin-bottom:.25rem">Tutor style they asked for</div><div>${box('style', MS_STYLES, p.style||[])}</div>
+    <div style="font-size:.72rem;font-weight:700;color:#334155;margin:.5rem 0 .25rem">What the student is like</div><div>${box('needs', MS_NEEDS, p.needs||[])}</div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.55rem">${inp('language','Language (e.g. Spanish)',p.language)}${inp('region','Region or school (e.g. Bay Area, Berkeley)',p.region)}${inp('background','Background or culture they asked for',p.background)}</div>
+    <div style="margin-top:.4rem">${inp('notes','Anything else from the call',p.notes)}</div>
+    <button onclick="msSavePrefs('${s.id}')" style="margin-top:.55rem;background:#0f2044;color:#fff;border:none;border-radius:7px;padding:.4rem .9rem;font-size:.76rem;font-weight:700;cursor:pointer">Save and re-rank</button></div>`;
+}
+async function msSavePrefs(id) {
+  const chk = n => [...document.querySelectorAll(`input[name="${n}-${id}"]:checked`)].map(x => x.value);
+  const v = k => (document.getElementById(`msf-${k}-${id}`)||{}).value || '';
+  try { await tutorAdminApi({action:'set_match_prefs', student_id:id, style:chk('style'), needs:chk('needs'), language:v('language'), region:v('region'), background:v('background'), notes:v('notes')}); buildAdminMatchStudents(); }
+  catch (e) { alert(e.message); }
 }
 async function tpGender(kind, id, gender) { try { await tutorAdminApi({action:'set_gender', kind, id, gender}); buildAdminMatchStudents(); } catch (e) { alert(e.message); } }
-async function tpAssign(studentId, tutorId, sName, tName) {
-  if (!confirm(`Assign ${sName} to ${tName}? This also moves their homework to this tutor. Remember to send the tutor the trimmed form and start the group chat.`)) return;
-  try { await tutorAdminApi({action:'assign', student_id: studentId, tutor_id: tutorId}); buildAdminMatchStudents(); } catch (e) { alert(e.message); }
+async function msAssign(studentId, tutorId, sName, tName, override) {
+  const s = _msData && _msData.students.find(x => x.id === studentId);
+  const msg = (override ? `OVERRIDE: ${tName} did not pass every check for ${sName}. Assign anyway?\n\n` : `Assign ${sName} to ${tName}?\n\n`)
+    + (s && s.form_in ? `This sets the tutor, moves the homework, and emails ${tName} the trimmed intake form.` : `This sets the tutor and moves the homework. The family has not submitted the intake form yet, so send the trimmed form to the tutor when it arrives.`)
+    + `\n\nThen create the WhatsApp group chat.`;
+  if (!confirm(msg)) return;
+  try {
+    await tutorAdminApi({action:'assign', student_id: studentId, tutor_id: tutorId, force: !!override});
+    let note = 'Assigned.';
+    if (s && s.form_in) { try { const r = await tutorAdminApi({action:'email_tutor_form', student_id: studentId}); note += r.emailed ? ` Trimmed form emailed to ${r.tutor}.` : ' The form email did NOT send, send it yourself.'; } catch (e) { note += ' Form email failed: ' + e.message; } }
+    else note += ' Form not in yet, send it to the tutor when it arrives.';
+    alert(note + ' Next: create the WhatsApp group chat.'); buildAdminMatchStudents();
+  } catch (e) { alert(e.message); }
 }
+// Kept for any older caller.
+async function tpAssign(studentId, tutorId, sName, tName) { return msAssign(studentId, tutorId, sName, tName, false); }
 
 
 const SB_STEPS = [['portal_ready','Portal ready'],['welcome_sent','Welcome sent'],['form_in','Form in'],['tutor_matched','Tutor matched'],['trimmed_form_sent','Tutor got form'],['group_chat','Group chat'],['diagnostic_done','Diagnostic done'],['first_session','First session']];

@@ -1598,7 +1598,7 @@ async function bootStaffPortal(staffRole, name) {
   const shell = document.getElementById('adminShell');
   shell.style.display = 'block';
   // Staff see only their own sections. Everything else in the admin sidebar is hidden.
-  const keep = staffRole === 'csm' ? ['csm-today','csm-students','csm-tutors','csm-playbook'] : ['mgr-tutors','tutor-pipeline','match-students','status-board'];
+  const keep = staffRole === 'csm' ? ['csm-today','csm-students','match-students','csm-tutors','csm-playbook'] : ['mgr-tutors','tutor-pipeline','match-students','status-board'];
   shell.querySelectorAll('.adm-nav-item, .adm-nav-label').forEach(n => {
     const show = n.classList.contains('staff-nav') && (n.classList.contains('adm-nav-label') ? staffRole === 'csm' : keep.includes(n.dataset.id));
     n.style.display = show ? '' : 'none';
@@ -13843,7 +13843,9 @@ function renderTutorDashboard() {
     <div class="t-welcome anim-up">
       <h2>Welcome back, ${firstName}! 👋</h2>
       <p>Here are your current students. Click any student to manage their materials, sessions, and assignments.</p>
+      ${typeof tmpProfileButton === 'function' ? tmpProfileButton() : ''}
     </div>
+    ${typeof tmpBanner === 'function' ? tmpBanner() : ''}
     <div class="t-students-grid">
       ${tutorStudents.filter(s=>s.status!=='completed').length ? tutorStudents.filter(s=>s.status!=='completed').map((s,i)=>`
         <div class="t-student-card anim-up" style="animation-delay:${i*.08}s" onclick="selectTutorStudent('${s.id}')">
@@ -14544,7 +14546,7 @@ function showAdminSection(id) {
   if (id !== 'adm-messages' && _activeMsgCtx) _unsubscribeMessages();
   document.querySelectorAll('.adm-nav-item').forEach(n => n.classList.toggle('active', n.dataset.id === id));
   document.getElementById('admTopbarTitle').textContent =
-    {'csm-activity':'CSM Activity', 'csm-today':'To Do', 'csm-playbook':'Playbook', 'csm-students':'Students', 'csm-tutors':'Tutor Hiring', 'mgr-tutors':'Tutor Directory', approvals:'Pending Approvals', enrollments:'Enrollment Requests', students:'My Students', tutors:'My Tutors', billing:'Hours & Billing', 'tutor-mgmt':'Tutor Management', 'tutor-pipeline':'Tutor Hiring', 'match-students':'Match Students', 'status-board':'Student Status', 'staff-access':'Staff Access', review:'Review Queue', 'seed-bank':'Seed Bank', 'weekly-reports':'Weekly Reports', 'adm-messages':'Messages', calendar:'Calendar', 'office-hours':'Office Hours'}[id] || id;
+    {'csm-activity':'CSM Activity', 'csm-today':'To Do', 'csm-playbook':'Playbook', 'csm-students':'Students', 'csm-tutors':'Tutor Hiring', 'match-students':'Match Tutors', 'mgr-tutors':'Tutor Directory', approvals:'Pending Approvals', enrollments:'Enrollment Requests', students:'My Students', tutors:'My Tutors', billing:'Hours & Billing', 'tutor-mgmt':'Tutor Management', 'tutor-pipeline':'Tutor Hiring', 'match-students':'Match Students', 'status-board':'Student Status', 'staff-access':'Staff Access', review:'Review Queue', 'seed-bank':'Seed Bank', 'weekly-reports':'Weekly Reports', 'adm-messages':'Messages', calendar:'Calendar', 'office-hours':'Office Hours'}[id] || id;
   // Full-bleed layout for messages, restore padding for other sections
   const admContent = document.querySelector('.adm-content');
   if (admContent) admContent.style.padding = id === 'adm-messages' ? '0' : '';
@@ -17035,6 +17037,7 @@ Return ONLY the raw JSON. No text before or after.</pre>
 <script src="/tutor-admin-ui.js"></script>
 <script src="/csm-playbook-data.js"></script>
 <script src="/csm-playbook-ui.js"></script>
+<script src="/tutor-match-profile-ui.js"></script>
 <script src="/student-profile-ui.js"></script>
 <script src="/tutor-profile-ui.js"></script>
 </body>
