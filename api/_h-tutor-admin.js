@@ -1,13 +1,13 @@
 // /api/onboarding?r=tutor-admin : admin-only actions for the tutor pipeline and match suggestions.
 // Header x-admin-code must equal ADMIN_CODE (env) or the portal's NAP-ADMIN code.
 // Never deletes rows. Never edits existing tutors; only new tutors created via approve carry a cap.
-import { RUBRIC, rubricSummary, qualifiedSubjects, HOURS_PER_STUDENT, scoreMatch, slotsLeft } from './_tutor-rules.js';
+import { RUBRIC, rubricSummary, qualifiedSubjects, HOURS_PER_STUDENT, scoreMatch, scoreMatchV2, slotsLeft, HOURS_COST_PER_STUDENT } from './_tutor-rules.js';
 import { sb, sbEnv, cors, sendMail, esc, ADMIN_EMAIL } from './_sb.js';
 import { computeCsm, stepDef, LOG_KINDS } from './_csm.js';
 import { loadStudentProfile, loadTutorProfile } from './_profile.js';
 
 const HUB_URL = 'https://gamma.app/docs/Northstar-Tutor-Hub-Your-Complete-Onboarding-Guide-vmvwl4l8iyxyg9s';
-const MANAGER_ACTIONS = ['login', 'list', 'set_status', 'score', 'call', 'video_decision', 'approve', 'matches', 'assign', 'set_gender', 'board', 'board_set', 'students', 'tutors', 'email_tutor_form'];
+const MANAGER_ACTIONS = ['login', 'list', 'set_status', 'score', 'call', 'video_decision', 'approve', 'matches', 'assign', 'set_gender', 'board', 'board_set', 'students', 'tutors', 'email_tutor_form', 'set_match_prefs'];
 const CSM_ACTIONS = ['csm_list', 'csm_pick', 'csm_add_client', 'csm_add_candidate', 'csm_update', 'csm_task', 'csm_log', 'csm_archive', 'csm_activity', 'student_profile', 'tutor_profile'];
 const STATUSES = ['applied', 'dq', 'audition_pending', 'quiz_pending', 'quiz_failed', 'video_review', 'call_pending', 'approved', 'rejected'];
 
@@ -107,6 +107,7 @@ export default async function handler(req, res) {
     }
     if (action === 'matches') return res.status(200).json(await matches(env));
     if (action === 'assign') return res.status(200).json(await assign(env, b));
+    if (action === 'set_match_prefs') return res.status(200).json(await setMatchPrefs(env, b));
     if (action === 'set_gender') {
       const g = ['female', 'male', 'other'].includes(b.gender) ? b.gender : null;
       const table = b.kind === 'tutor' ? 'tutors' : 'students';
@@ -170,41 +171,60 @@ async function approve(env, b, isMgr) {
 
 async function matches(env) {
   const [students, tutors, onboard] = await Promise.all([
-    sb(env, 'GET', 'students?select=id,name,subjects,tutor_id,status,hours_total,gender,timezone&order=name'),
-    sb(env, 'GET', 'tutors?select=id,name,code,subjects_can_teach,ap_scores,availability_days,availability_schedule,max_students,weekly_hours,gender,major,application_id'),
+    sb(env, 'GET', 'students?select=id,name,subjects,tutor_id,status,hours_total,hours_used,gender,timezone,match_prefs&order=name'),
+    sb(env, 'GET', 'tutors?select=id,name,code,school,major,subjects_can_teach,ap_scores,availability_days,availability_schedule,max_students,weekly_hours,gender,timezone,committed_through,vibe_tags,good_with,languages,background,about,has_ipad,city,subject_comfort,profile_completed_at,application_id'),
     sb(env, 'GET', 'onboarding_responses?select=student_id,student_name,preferred_days,preferred_times,timezone&order=created_at.desc'),
   ]);
   const counts = {};
-  for (const s of students) if (s.tutor_id && s.status !== 'inactive') counts[s.tutor_id] = (counts[s.tutor_id] || 0) + 1;
+  for (const s of students) if (s.tutor_id && s.status !== 'inactive' && s.status !== 'completed') counts[s.tutor_id] = (counts[s.tutor_id] || 0) + 1;
   const ob = r => (r.student_id ? 'id:' + r.student_id : 'name:' + (r.student_name || '').toLowerCase());
   const obMap = {};
   for (const r of onboard) { if (!obMap[ob(r)]) obMap[ob(r)] = r; }
   const unassigned = students.filter(s => !s.tutor_id && s.status !== 'inactive' && s.status !== 'completed' && Number(s.hours_total) > 0);
   const out = unassigned.map(s => {
     const o = obMap['id:' + s.id] || obMap['name:' + s.name.toLowerCase()] || null;
-    const prefDays = o?.preferred_days || [];
-    const sugg = tutors
-      .map(t => ({ t, m: scoreMatch({ student: s, prefDays, tutor: t, activeCount: counts[t.id] || 0 }) }))
-      .filter(x => x.m.covered && x.m.slotsLeft !== 0)
-      .sort((a, b) => b.m.score - a.m.score).slice(0, 3)
-      .map(x => ({ tutor_id: x.t.id, name: x.t.name, score: x.m.score, reasons: x.m.reasons, slots_left: x.m.slotsLeft, is_new: x.t.max_students != null }));
-    return { id: s.id, name: s.name, subjects: s.subjects, gender: s.gender, pref_days: prefDays, pref_times: o?.preferred_times || null, form_in: !!o, suggestions: sugg };
+    const scored = tutors.map(t => ({ t, m: scoreMatchV2({ student: s, form: o, tutor: t, activeCount: counts[t.id] || 0 }) })).filter(x => x.m.covered);
+    const pack = x => ({ tutor_id: x.t.id, name: x.t.name, score: x.m.score, reasons: x.m.reasons, warnings: x.m.warnings, blocked: x.m.blocked, profile_done: !!x.t.profile_completed_at, active: counts[x.t.id] || 0 });
+    const sugg = scored.filter(x => x.m.ok).sort((a, b) => b.m.score - a.m.score).slice(0, 3).map(pack);
+    const others = scored.filter(x => !x.m.ok).sort((a, b) => a.m.blocked.length - b.m.blocked.length || b.m.score - a.m.score).slice(0, 6).map(pack);
+    return { id: s.id, name: s.name, subjects: s.subjects, gender: s.gender, timezone: s.timezone, hours_total: s.hours_total, match_prefs: s.match_prefs || {},
+      pref_days: o?.preferred_days || [], pref_times: o?.preferred_times || null, form_in: !!o, suggestions: sugg, others };
   });
-  const capacity = tutors.filter(t => t.max_students != null).map(t => ({
-    id: t.id, name: t.name, gender: t.gender, max: t.max_students, active: counts[t.id] || 0, left: slotsLeft(t, counts[t.id] || 0),
-  }));
-  return { students: out, capacity };
+  const capacity = tutors.map(t => {
+    const active = counts[t.id] || 0;
+    const left = t.weekly_hours != null ? Math.max(0, Math.round((Number(t.weekly_hours) - active * HOURS_COST_PER_STUDENT) * 10) / 10) : null;
+    return { id: t.id, name: t.name, gender: t.gender, active, weekly_hours: t.weekly_hours, hours_left: left, max: t.max_students, left: slotsLeft(t, active),
+      profile_done: !!t.profile_completed_at, committed_through: t.committed_through };
+  });
+  return { students: out, capacity, hours_cost: HOURS_COST_PER_STUDENT };
+}
+
+async function setMatchPrefs(env, b) {
+  const clean = (a, n) => (Array.isArray(a) ? a : []).map(x => String(x).trim().slice(0, 40)).filter(Boolean).slice(0, n);
+  const prefs = {
+    style: clean(b.style, 7), needs: clean(b.needs, 5),
+    language: String(b.language || '').trim().slice(0, 60), region: String(b.region || '').trim().slice(0, 80),
+    background: String(b.background || '').trim().slice(0, 80), notes: String(b.notes || '').trim().slice(0, 500),
+  };
+  const r = await sb(env, 'PATCH', `students?id=eq.${enc(b.student_id)}`, { match_prefs: prefs });
+  if (!r?.length) throw new Error('Student not found');
+  return { ok: true, prefs };
 }
 
 async function assign(env, b) {
   const [st] = await sb(env, 'GET', `students?id=eq.${enc(b.student_id)}&select=id,name,tutor_id`);
-  const [tu] = await sb(env, 'GET', `tutors?id=eq.${enc(b.tutor_id)}&select=id,name,max_students`);
+  const [tu] = await sb(env, 'GET', `tutors?id=eq.${enc(b.tutor_id)}&select=id,name,max_students,weekly_hours`);
   if (!st || !tu) throw new Error('Student or tutor not found');
   if (st.tutor_id) throw new Error(`${st.name} already has a tutor`);
   if (tu.max_students != null) {
     const cur = await sb(env, 'GET', `students?tutor_id=eq.${tu.id}&select=id,status`);
     const active = cur.filter(s => s.status !== 'inactive').length;
     if (active >= tu.max_students) throw new Error(`${tu.name} has no slots left`);
+  }
+  if (tu.weekly_hours != null) {
+    const cur = await sb(env, 'GET', `students?tutor_id=eq.${tu.id}&select=id,status`);
+    const active = cur.filter(s => s.status !== 'inactive' && s.status !== 'completed').length;
+    if (Number(tu.weekly_hours) - active * HOURS_COST_PER_STUDENT < HOURS_COST_PER_STUDENT && !b.force) throw new Error(`${tu.name} is out of weekly hours (counting about ${HOURS_COST_PER_STUDENT} hrs per student)`);
   }
   await sb(env, 'PATCH', `students?id=eq.${st.id}`, { tutor_id: tu.id }, 'return=minimal');
   await sb(env, 'PATCH', `homework?student_id=eq.${st.id}`, { tutor_id: tu.id }, 'return=minimal');

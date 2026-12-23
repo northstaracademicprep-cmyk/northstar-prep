@@ -197,3 +197,127 @@ export function scoreMatch({ student, prefDays, tutor, activeCount }) {
   }
   return { score, reasons, covered: !!best, slotsLeft: left };
 }
+
+// ---- Match engine v2: hard filters first, then soft scoring. Pure, no I/O. ----
+// A student's pace defaults to 3 hrs/week. A tutor really spends about 5 hrs/week on that student
+// (lesson planning, grading, messages), so capacity is counted with that buffer.
+export const PACE_HOURS_PER_WEEK = 3;
+export const PREP_BUFFER = 5 / 3;
+export const HOURS_COST_PER_STUDENT = Math.round(PACE_HOURS_PER_WEEK * PREP_BUFFER * 10) / 10;   // 5
+export const STYLE_TAGS = ['bubbly', 'high energy', 'calm', 'direct', 'structured', 'patient', 'funny'];
+export const GOOD_WITH_TAGS = ['anxious', 'unmotivated', 'high achieving', 'behind', 'fast paced'];
+
+const DAY_MS = 86400000;
+export function estimateEnd(student, today = new Date()) {
+  const left = Math.max(0, Number(student.hours_total || 0) - Number(student.hours_used || 0));
+  const weeks = Math.ceil(left / PACE_HOURS_PER_WEEK) || 0;
+  return new Date(today.getTime() + weeks * 7 * DAY_MS);
+}
+// Rough UTC offset (standard time) from either an IANA name or the form's "Central (CT)" wording.
+export function tzOffset(tz) {
+  const s = String(tz || '').toLowerCase();
+  if (!s) return null;
+  if (/los_angeles|pacific|\bpt\b|vancouver/.test(s)) return -8;
+  if (/denver|mountain|\bmt\b|phoenix/.test(s)) return -7;
+  if (/chicago|central|\bct\b/.test(s)) return -6;
+  if (/new_york|eastern|\bet\b|toronto/.test(s)) return -5;
+  return null;
+}
+const lc = a => (Array.isArray(a) ? a : (a ? [a] : [])).map(x => norm(x)).filter(Boolean);
+const overlap = (a, b) => lc(a).filter(x => lc(b).some(y => y === x || y.includes(x) || x.includes(y)));
+
+export function scoreMatchV2({ student, form, tutor, activeCount, today = new Date() }) {
+  const reasons = [], warnings = [], blocked = [];
+  let score = 0;
+  const subjects = student.subjects || [];
+  const prefs = student.match_prefs || {};
+  const prefDays = (form && form.preferred_days) || [];
+
+  // 1. Subject (hard), 0-55
+  let best = 0, bestWhy = '';
+  for (const s of subjects) {
+    for (const a of (Array.isArray(tutor.ap_scores) ? tutor.ap_scores : [])) {
+      if (subjectCovers(a.course, s)) {
+        const sc = Number(a.score) >= 5 ? 50 : Number(a.score) === 4 ? 40 : 15;
+        if (sc > best) { best = sc; bestWhy = `${a.course} score ${a.score}`; }
+      }
+    }
+    if (!best && (tutor.subjects_can_teach || []).some(c => subjectCovers(c, s))) { best = 25; bestWhy = 'lists the subject'; }
+  }
+  if (best) {
+    const comfort = tutor.subject_comfort && Object.entries(tutor.subject_comfort).find(([k, v]) => v === 'strong' && subjects.some(s => subjectCovers(k, s)));
+    const bonus = (subjects.some(s => STEM_RE.test(s)) && STEM_RE.test(`${tutor.major || ''}`) ? 5 : 0) + (comfort ? 5 : 0);
+    score += best + bonus; reasons.push(`Subject: ${bestWhy}${comfort ? ', strong' : ''}`);
+  } else blocked.push('Does not cover the subject');
+
+  // 2. Girl students get a female tutor (hard). Boys: tiny soft bonus for the same gender.
+  const sg = norm(student.gender), tg = norm(tutor.gender);
+  if (sg === 'female') {
+    if (tg === 'female') { score += 10; reasons.push('Female tutor for a female student'); }
+    else if (!tg) warnings.push('Tutor gender not set');
+    else blocked.push('Female student needs a female tutor');
+  } else if (sg && tg && sg === tg) { score += 3; reasons.push('Same gender'); }
+  else if (!sg) warnings.push('Student gender not set');
+
+  // 3. Availability (hard when both sides are known), 0-30
+  const sched = Array.isArray(tutor.availability_schedule) ? tutor.availability_schedule : [];
+  const tDays = new Set([...(tutor.availability_days || []), ...sched.map(s => s.day)]);
+  if (prefDays.length && tDays.size) {
+    const shared = prefDays.filter(d => tDays.has(d));
+    if (!shared.length) blocked.push('No shared days');
+    else {
+      score += Math.min(30, shared.length * 10);
+      const win = shared.slice(0, 2).map(d => { const w = sched.find(s => s.day === d); return w ? `${d.slice(0, 3)} ${w.from} to ${w.to}` : d.slice(0, 3); });
+      reasons.push(`Free: ${win.join(', ')}${shared.length > 2 ? ` +${shared.length - 2} more` : ''}`);
+    }
+  } else if (!tDays.size) warnings.push('Tutor has no availability on file');
+  else warnings.push('Family has not said which days');
+
+  // 4. Capacity (hard), 0-15. Counts the 5 hrs/week real cost per student.
+  let capLeft = null;
+  if (tutor.weekly_hours != null && tutor.weekly_hours !== '') {
+    capLeft = Number(tutor.weekly_hours) - (activeCount || 0) * HOURS_COST_PER_STUDENT;
+    if (capLeft < HOURS_COST_PER_STUDENT) blocked.push(`No capacity (${Math.max(0, Math.round(capLeft * 10) / 10)} of ${HOURS_COST_PER_STUDENT} hrs/week free)`);
+    else { score += Math.min(15, Math.floor(capLeft / HOURS_COST_PER_STUDENT) * 5); reasons.push(`${Math.round(capLeft * 10) / 10} hrs/week free`); }
+  } else if (tutor.max_students != null) {
+    const left = Math.max(0, tutor.max_students - (activeCount || 0));
+    capLeft = left * HOURS_COST_PER_STUDENT;
+    if (!left) blocked.push('Full (0 slots left)'); else { score += Math.min(15, left * 5); reasons.push(`${left} slot${left === 1 ? '' : 's'} left`); }
+  } else warnings.push(`Capacity unknown (${activeCount || 0} student${activeCount === 1 ? '' : 's'} now)`);
+
+  // 5. Commitment: can they stay for every hour? (hard when known)
+  const end = estimateEnd(student, today);
+  if (tutor.committed_through) {
+    if (new Date(tutor.committed_through) < end) blocked.push(`Committed only through ${tutor.committed_through}, program runs to about ${end.toISOString().slice(0, 10)}`);
+    else { score += 10; reasons.push(`Committed through ${tutor.committed_through}`); }
+  } else warnings.push('No commitment date on file');
+
+  // 6. Fit (soft): style the family asked for, language, region or school, what the student needs, culture preference
+  const style = overlap(prefs.style, tutor.vibe_tags);
+  if (style.length) { score += Math.min(20, style.length * 10); reasons.push(`Style: ${style.join(', ')}`); }
+  else if ((prefs.style || []).length && (tutor.vibe_tags || []).length) warnings.push(`Wanted ${(prefs.style || []).join(', ')} style`);
+  if (prefs.language) {
+    if (overlap(prefs.language, tutor.languages).length) { score += 10; reasons.push(`Speaks ${prefs.language}`); } else warnings.push(`Wanted ${prefs.language}`);
+  }
+  if (prefs.region) {
+    const hay = norm([tutor.city, tutor.school, tutor.about, tutor.background].filter(Boolean).join(' '));
+    const hit = norm(prefs.region).split(' ').filter(w => w.length > 2 && hay.includes(w));
+    if (hit.length) { score += 10; reasons.push(`Region or school fit: ${prefs.region}`); } else warnings.push(`Wanted ${prefs.region}`);
+  }
+  if (prefs.background) {
+    const hay = norm([tutor.background, (tutor.languages || []).join(' ')].filter(Boolean).join(' '));
+    const hit = norm(prefs.background).split(' ').filter(w => w.length > 2 && hay.includes(w));
+    if (hit.length) { score += 10; reasons.push('Family preference: background fit'); }
+  }
+  const needs = overlap(prefs.needs, tutor.good_with);
+  if (needs.length) { score += Math.min(10, needs.length * 5); reasons.push(`Good with ${needs.join(', ')} students`); }
+
+  // 7. Time zone (soft)
+  const so = tzOffset(student.timezone || (form && form.timezone)), to = tzOffset(tutor.timezone);
+  if (so != null && to != null) {
+    const d = Math.abs(so - to);
+    if (d === 0) { score += 5; reasons.push('Same time zone'); } else if (d >= 3) { score -= 5; warnings.push(`${d} hr time zone gap`); }
+  }
+  if (tutor.has_ipad === false) warnings.push('No iPad');
+  return { score, reasons, warnings, blocked, covered: !!best, capacityLeft: capLeft, ok: blocked.length === 0 };
+}
