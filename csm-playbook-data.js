@@ -17,7 +17,7 @@ var CSM_PLAYBOOK = (function () {
       'Use their exact words when you pass feedback to the tutor. Word for word, not your summary.',
       'Every call ends with an action: what changes, who does it, and when you check again. Say it out loud before you hang up.',
       'No academic promises. Say what we will DO, never what the grade WILL be.',
-      'You never decide refunds, discounts or exceptions. Say "I will bring this to Sahib today" and do it.',
+      'You decide swaps, free extra sessions, refunds inside the policy windows and tutor raises on the pay ladder. Discounts, pricing and anything outside policy go to Sahib the same day: "I will bring this to Sahib today." Not sure? Ask Sahib. You are never wrong to ask while you are learning.',
       'All communication stays in the group chat or approved calls. No private texting or dialing between tutor, student and parent.'
     ],
     rescue: [
@@ -35,25 +35,25 @@ var CSM_PLAYBOOK = (function () {
       '"I guarantee he will get an A."  Say: "Here is exactly what we are changing to move the grade."',
       '"You should have told us sooner."  Say: "Thank you for telling me. Let us fix it."',
       'Blaming the tutor to the family, or the family to the tutor. Stay neutral: "Here is what I heard."',
-      'Promising a refund, a discount or free hours. Founder approval only.'
+      'Promising a discount, a price or anything outside policy. Those are Sahib. And never promise a grade.'
     ],
     policy: [
       ['Tutor fit guarantee', 'If the family is not happy with the tutor within the first 3 sessions: free tutor swap AND the hours used in those sessions go back into their hour bank. After 3 sessions a swap is still available any time, but the hours are not reimbursed.'],
-      ['Hours, not cash', 'When we make it right, it is hours back in the bank, a tutor swap, or using hours for another subject. Cash refunds are the very last resort and only Sahib decides.'],
-      ['4 week opt out', 'Families have a 4 week window to opt out with a prorated refund minus a 3 percent admin fee (check their signed agreement). You do not approve it. You document it and bring it to Sahib the same day.'],
+      ['Hours, not cash', 'When we make it right, offer these first: a tutor swap, hours back in the bank, free extra sessions, or using hours for another subject. A cash refund is the last step, and you can only do it inside the 4 week window below.'],
+      ['4 week opt out', 'In the first 4 weeks from enrollment a family can cancel for any reason and get a refund for the remaining UNUSED hours, no questions asked, no fee. Completed sessions are not refunded (the first 3 session guarantee is the one exception). You can approve it: confirm the enrollment date and the hours used in the portal, tell Sahib the same day so he sends the refund within 14 business days, and confirm the amount to the family in writing. After 4 weeks, any refund goes to Sahib.'],
       ['Rescheduling', '24 hour notice to reschedule a session. Within 24 hours, it can count as a used session. Exceptions go to Sahib.'],
       ['Response times', 'Parent or tutor issue: same business day. Scheduling question: within one business day. New applicant: within one business day. Safety concern: immediate escalation.'],
-      ['Check-in rhythm', 'Tutor: weekly. Parent and student: every 2 weeks. Bigger review at 25 percent of hours (every 10 hours on programs of 30 hours or less). End of program: testimonial and renewal talk.']
+      ['Check-in rhythm', 'Tutor: every week, a quick call. Family: a call after session 1, a call after session 3 (the guarantee window), then a short check-in every 2 weeks if all is good. Phase check-in: a recorded Google Meet every 10 to 12 hours of the program. Under 10 hours left: mention it. 5 or fewer: renewal check-in. End of program: testimonial and renewal talk.']
     ],
     escalate: [
-      ['Handle yourself', 'Routine scheduling, tutor intros, standard check-ins, tutor swaps within policy, hours back to the bank within the 3 session guarantee.'],
-      ['Sahib decides (bring it same day)', 'Refunds, discounts, free hours, pricing, policy exceptions, serious complaints, tutor pay, hiring outside the rules.'],
+      ['Handle yourself', 'Routine scheduling, tutor intros, standard and phase check-ins, tutor swaps, hours back to the bank within the 3 session guarantee, free extra sessions to fix a problem, a refund of unused hours inside the 4 week window, and tutor raises on the pay ladder ($23, then $25).'],
+      ['Sahib decides (bring it same day)', 'Discounts, pricing, refunds after the 4 week window, tutor pay above $25 and bonuses, policy exceptions, serious complaints you cannot settle, hiring outside the rules. When unsure, ask. It is fine to ask while you are learning.'],
       ['Tell Sahib IMMEDIATELY', 'Student safety, anything inappropriate by a tutor, privacy breach, legal threat, chargeback threat, a major incident. Write down the facts, keep the messages, and call or message Sahib right away.']
     ]
   };
 
   P.modules = [
-    { id: 'checkins', title: 'Check-ins', icon: '📞', blurb: 'The calls you run every week and every 2 weeks.', flows: ['parent-checkin', 'student-checkin', 'tutor-weekly', 'first-three'] },
+    { id: 'checkins', title: 'Check-ins', icon: '📞', blurb: 'After session 1 and 3, every 2 weeks, every 10 to 12 hours, and the weekly tutor call.', flows: ['first-three', 'parent-checkin', 'phase-checkin', 'student-checkin', 'tutor-weekly'] },
     { id: 'problems', title: 'Fixing problems', icon: '🛠️', blurb: 'Grades, tutor fit, scheduling, effort, and when stories do not match.', flows: ['grades-flat', 'tutor-fit', 'scheduling', 'effort', 'mismatch', 'tutor-quit'] },
     { id: 'hard', title: 'Hard calls', icon: '🔥', blurb: 'Upset parents, refund requests, cancellations, escalations.', flows: ['upset-parent', 'refund', 'cancel', 'discount', 'escalation'] },
     { id: 'hours', title: 'Hours and growth', icon: '📈', blurb: 'Low hours, renewals, testimonials.', flows: ['low-hours', 'testimonial'] },
@@ -65,7 +65,7 @@ var CSM_PLAYBOOK = (function () {
   /* ---------- CHECK-INS ---------- */
   P.flows['parent-checkin'] = {
     title: 'Parent and student check-in (every 2 weeks)', module: 'checkins',
-    when: 'Every 14 days after the first session. Ideally a short call with parent, student and tutor. Do the tutor check-in first.',
+    when: 'Every 2 weeks after the session 1 and session 3 calls, when all is good. A short call, ideally parent, student and tutor. Do the tutor check-in first. Every 10 to 12 hours use the Phase check-in instead.',
     keywords: 'biweekly parent student check in how are things going progress call',
     start: 'prep',
     nodes: {
@@ -155,6 +155,27 @@ var CSM_PLAYBOOK = (function () {
       fix: n('say', '"Done. I will pass this feedback to [Tutor] word for word, they will adjust, and I will check in again after the next session. If it is still not right, we swap, no questions asked."', [['Done', 'end']], { tip: 'After the next session, check in with BOTH again. If you are fixing the same tutor a third time, take the initiative and offer the swap yourself.' }),
       'ok-close': n('say', '"Wonderful. We will keep going with [Tutor] on the game plan. I will check in again in two weeks, and you can message me in the group chat anytime."', [['Done', 'end']]),
       end: n('end', 'Check-in complete.', [], { log: 'Record: what the parent, student and tutor each said (word for word), the decision (keep this tutor or switch tutors), confidence 1 to 5. If a swap, note the date and that hours used in the first 3 sessions go back to the bank (Sahib applies it).' })
+    }
+  };
+
+  P.flows['phase-checkin'] = {
+    title: 'Phase check-in (every 10 to 12 hours, Google Meet)', module: 'checkins',
+    when: 'Every 10 to 12 hours of the program, and after finals or a big test. A real sit-down on Google Meet with the parent, student and tutor. Record it.',
+    keywords: 'phase check in milestone google meet official sit down 10 12 hours recorded big check in',
+    start: 'prep',
+    nodes: {
+      prep: n('do', 'Before you invite them: open the student in the portal (hours used and left, grade trend, last test, homework done, last 2 session notes). Call the tutor first: "What are you working on, what is not going right, what do you need from us?" Write one guess at any problem (timing, concept gap, tutor style). Send the Google Meet invite and ask for the parent on camera, the student on a laptop with the latest graded test ready, and the tutor invited. Turn on recording.', [['Ready, start the call', 'open']], { tip: 'This is more official than a quick call so the family feels someone is always checking in. If things are good there is no reason to wait for a problem.' }),
+      open: n('say', '"Hi [Parent], hi [Student], thanks for hopping on. Today I want to cover three things: where the grade is, what is working and not working, and the plan for the next few weeks. We will finish with a clear next step for everyone. [Student], can you open your last test so we can look at it together?"', [['Continue', 'q1']]),
+      q1: n('ask', '"We are at [X] of [Y] hours. Talk to me, how has everything been so far, and where is your grade sitting?" Then stop talking and listen.', [['Heck yes, all good', 'good'], ['Fine, okay, hesitant', 'dig'], ['They name a problem', 'bucket']], { tip: 'You want a confident yes. Anything softer is where the real problem hides, so go one layer deeper. Never accept "small mistakes" without seeing the test.' }),
+      good: n('say', '"Love that. What has worked best so far? Is there anything you would change? How are your other classes going?"', [['Continue', 'good2']], { tip: 'Save their words for a testimonial. If another class is slipping, offer the same system and tell Sahib it is a lead.' }),
+      good2: n('say', '"Which test is next? I will make sure [Tutor] preps for it and I will check in after. Our next short check-in is in two weeks, and the next full Meet is after the next 10 to 12 hours."', [['Done', 'end']]),
+      dig: n('say', '"I want to be sure we are doing everything right. Talk to me openly: what is not working, even something small?"', [['They name something', 'bucket'], ['Nothing, it is fine', 'good']]),
+      bucket: n('ask', 'Which one is it?', [['The tutor (style, knowledge, availability, homework)', 'tutor-link'], ['The grade is not moving', 'grades-link'], ['The schedule', 'sched-link'], ['The student is not putting in the work', 'effort-link']], { tip: 'Isolate it first. Almost everything is one of these four. Write down their exact words.' }),
+      'tutor-link': n('link', 'Open: Not happy with the tutor', [], { flow: 'tutor-fit' }),
+      'grades-link': n('link', 'Open: Grades not improving', [], { flow: 'grades-flat' }),
+      'sched-link': n('link', 'Open: Scheduling and availability', [], { flow: 'scheduling' }),
+      'effort-link': n('link', 'Open: Student effort and engagement', [], { flow: 'effort' }),
+      end: n('end', 'Phase check-in complete.', [], { log: 'Record: hours used and left, grade, what each person said (word for word), the one root cause if there was a problem, one task and one deadline per person, the next check-in date, and your confidence 1 to 5.' })
     }
   };
 
@@ -281,8 +302,8 @@ var CSM_PLAYBOOK = (function () {
       reason: n('ask', 'What is the main reason?', [['Too busy (school, finals, other job)', 'busy'], ['Pay', 'pay'], ['Problem with the family or student', 'family'], ['Just wants out', 'out']]),
       busy: n('say', '"I understand. Is there a smaller version that works, like fewer sessions a week for the next 2 to 3 weeks, or is it a full stop? I want to be honest with you that there is a student depending on this and a quick plan helps everyone."', [['Reduced hours possible', 'reduced'], ['Full stop', 'handoff']]),
       reduced: n('do', 'Agree the reduced schedule in writing (group chat). Tell the family about the temporary change before anything is missed. Start sourcing a backup tutor now.', [['Done', 'end']]),
-      pay: n('say', '"Thank you for being open. Pay changes are Sahib\'s decision. I will bring it to him today and come back to you with an answer by tomorrow. In the meantime, can we count on you for the next sessions?"', [['Continue', 'tell-sahib']], { warn: 'Never promise a raise. Raises follow reliability and student results and are decided by Sahib.' }),
-      'tell-sahib': n('do', 'Message Sahib today with the tutor name, the students they have, and exactly what they said about pay. Get the answer back to the tutor the next day.', [['Done', 'end']]),
+      pay: n('say', '"Thank you for being open. Let me look at your students and your record, and I will come back to you today with an answer. Can we count on you for the next sessions?"', [['Continue', 'tell-sahib']], { warn: 'You can offer the pay ladder: a small raise to $23, $25 for a reliable top performer. Above $25 goes to Sahib. Never promise a bonus.' }),
+      'tell-sahib': n('do', 'Decide on the ladder (to $23, or $25 for a reliable top performer) and tell the tutor the next day. Tell Sahib what you decided, the tutor name, their students and exactly what they said about pay. Anything above $25: ask Sahib first.', [['Done', 'end']]),
       family: n('say', '"Thank you for telling me. Tell me exactly what happened and when. I will check it and talk to the family, and we will decide the best next step."', [['Continue', 'mismatch-link']]),
       'mismatch-link': n('link', 'Open: Stories do not match', [], { flow: 'mismatch' }),
       out: n('say', '"I appreciate the honesty. I need two things from you: please finish the sessions already scheduled, and write handoff notes for the next tutor, what you covered, where [Student] is strong, and where they struggle. That helps the student a lot."', [['Continue', 'handoff']]),
@@ -337,8 +358,11 @@ var CSM_PLAYBOOK = (function () {
       'r-expect': n('say', '"Thank you for telling me. Let us look at what you were hoping for and what is realistic. What were you expecting to see by now?"', [['They explained', 'check']], { tip: 'Do not argue about what was promised. Write down their exact expectation and bring it to Sahib.' }),
       check: n('ask', 'They still want a refund after you tried to fix the real issue. Check eligibility first (platform and signed agreement). Which applies?', [['Within the first 3 sessions (tutor fit guarantee)', 'g3'], ['Within the first 4 weeks (opt-out window)', 'w4'], ['Outside both windows', 'out']]),
       g3: n('say', '"Because [Student] is within the first three sessions, our tutor fit guarantee applies: we switch tutors for free and the hours used in those sessions go back into your bank. Would you like me to find a new tutor, or would you prefer to use the hours for another subject?"', [['They accept', 'end-fixed'], ['They still insist on money back', 'w4']], { warn: 'Say "hours back into the bank". Never say "refund" or promise cash.' }),
-      w4: n('say', '"I understand. I am going to document your request exactly as you gave it and bring it to Sahib today. He reviews every request personally. He will contact you by [time] with the options. I will not leave you without an answer."', [['Continue', 'escalate-now']], { tip: 'Check the signed agreement for the 4 week opt-out: prorated refund minus a 3% admin fee. YOU never approve or promise it. Sahib decides.', warn: 'Never say "we do not do refunds" and never say "I will refund you".' }),
+      w4: n('ask', 'They still want out after you tried to fix the real issue. Check the enrollment date in the portal. Is it within 4 weeks?', [['Yes, within 4 weeks of enrolling', 'w4-yes'], ['No, past 4 weeks', 'out']], { warn: 'Never say "we do not do refunds". Check the date first.' }),
+      'w4-yes': n('say', '"I understand. You are within the first four weeks, so you can cancel and we refund the remaining unused hours. Let me confirm your start date and the hours used, and I will get this moving today. You will have it within 14 business days, and I will confirm the exact amount to you in writing."', [['Continue', 'w4-do']], { tip: 'Only unused hours are refunded, at the rate of the package. Completed sessions are not, except under the first 3 session guarantee.' }),
+      'w4-do': n('do', 'Work out the hours bought, hours used and hours to refund. Message Sahib today with: family, student, hours bought, hours used, hours to refund, and the date they asked. He sends the refund within 14 business days. Send the family the amount in writing.', [['Done', 'end-refund']]),
       out: n('say', '"Thank you for being patient with me. Here is what I can do right now: [offer] a free tutor change, extra support sessions, or using the remaining hours for another subject. I will also bring your request to Sahib today so he can review it personally. Would any of those help while he looks at it?"', [['Continue', 'escalate-now']]),
+      'end-refund': n('end', 'Refund of unused hours started.', [], { log: 'Record the reason, the enrollment date, hours bought, hours used and hours refunded, what you tried first, and the date Sahib was told.' }),
       'end-fixed': n('end', 'Resolved without a refund.', [], { log: 'Record: the reason, what you offered, what they accepted, and the follow up date. Tell Sahib it was a close call.' }),
       'end-escalated': n('end', 'Escalated to Sahib.', [], { log: 'Record word for word everything the family said, which window applies, what you offered, and what time they expect a callback. Send to Sahib immediately.' })
     }
@@ -386,7 +410,7 @@ var CSM_PLAYBOOK = (function () {
       pick: n('ask', 'What is happening?', [['Safety or conduct concern (anything inappropriate, student safety)', 'safety'], ['Legal threat, chargeback, public review threat', 'legal'], ['Refund, discount, free hours or money request', 'money'], ['Tutor performance problem that keeps repeating', 'perf'], ['Something unusual I have not seen before', 'unusual']]),
       safety: n('say', 'Act immediately: 1) Ensure the student is safe. 2) Do not interrogate the student or tutor. 3) Message AND call Sahib right now. 4) Do not let that tutor continue sessions until Sahib decides. 5) Write down exactly what was said.', [['Done', 'end']], { warn: 'Safety issues are IMMEDIATE, not same day.' }),
       legal: n('say', 'Stay calm and say: "I take that seriously. I am bringing it to Sahib right now and he will contact you today." Do not argue, explain or promise. Message Sahib immediately with the exact words used.', [['Done', 'end']]),
-      money: n('say', 'You never decide. Say: "Let me take this to Sahib and I will come back to you by [time]." Send Sahib: family, amount in question, what they asked, their reason, what window applies (3 sessions or 4 weeks).', [['Done', 'end']]),
+      money: n('say', 'Sahib decides discounts and pricing. Say: "Let me take this to Sahib and I will come back to you by [time]." Send Sahib: family, amount in question, what they asked, their reason, what window applies (3 sessions or 4 weeks). A refund of unused hours inside the 4 week window is yours to approve, see Parent wants a refund.', [['Done', 'end']]),
       perf: n('say', 'If you have fixed the same tutor three times, take the initiative: offer the family a swap yourself and tell Sahib. Never leave a family waiting while the same problem repeats.', [['Done', 'end']]),
       unusual: n('say', 'Say to the family: "That is a good question. Let me look into it so I give you the right answer, and I will get back to you by [time]." Then ask Sahib. It is always okay to say you need to check.', [['Done', 'end']]),
       end: n('end', 'Escalated.', [], { log: 'Record what happened, when you told Sahib, and what you told the family.' })
@@ -444,7 +468,7 @@ var CSM_PLAYBOOK = (function () {
   /* ---------- TUTOR HIRING ---------- */
   P.flows['tutor-screen'] = {
     title: 'Step 1: Quick screening call with a tutor applicant', module: 'tutors',
-    when: 'An applicant came in from an ad, Indeed, Handshake or a referral. Call before anything else. About 10 minutes.',
+    when: 'An applicant came in from the ads form, a tutor referral, or Nikhil sent an audition video. Call them first to gauge energy. About 10 minutes.',
     keywords: 'tutor hiring screening call applicant interview base questions ap score availability commitment audition video first call',
     start: 'open',
     nodes: {
@@ -452,7 +476,7 @@ var CSM_PLAYBOOK = (function () {
       resched: n('end', 'Reschedule within 24 hours and confirm by text.', [], { log: 'Note the applicant name, source and the new call time.' }),
       q1: n('ask', 'Q1. "Tell me a little about yourself. Where do you go to school, what is your major, and what year are you?"', [['Answered, clear and professional', 'q2'], ['Very short, unclear, or unprofessional', 'flag']], { tip: 'Listen to how they talk: clear, polite, confident. Stuttering, mumbling or one word answers are a flag, not a no.' }),
       flag: n('say', 'Probe once: "Tell me a bit more about that." If they are still very short or low energy, note it and continue. You will judge more on the video.', [['Continue', 'q2']]),
-      q2: n('ask', 'Q2. "Which AP or Honors classes can you tutor? What did you score on those AP exams, or what grade did you get in the class?"', [['Strong scores (5s, 4s, A grades) in subjects we need', 'q3'], ['Weak scores or unsure', 'weak']], { tip: 'Most needed: AP Calc AB/BC, AP Precalc, Physics, Chem. Always ask the score. If they say something vague, ask for the exact number.' }),
+      q2: n('ask', 'Q2. "Which AP or Honors classes can you tutor? What did you score on those AP exams, or what grade did you get in the class?"', [['Strong scores (5s, 4s, A grades) in subjects we need', 'q3'], ['Weak scores or unsure', 'weak']], { tip: 'A 4 or 5 on the AP exam is a pass. An A in the college version also counts (an A in Calc 1, 2 and 3 covers AP Calc AB and BC). A top 50 university is a strong plus, not a must. Most needed: AP Calc AB/BC, AP Precalc, Physics, Chem. Always ask the exact score.' }),
       weak: n('say', '"Thanks for being honest. We usually look for strong scores in the subjects you teach. Is there a subject where you scored a 5 or 4?"', [['They have a stronger subject', 'q3'], ['No strong subject', 'pass']]),
       q3: n('ask', 'Q3. "Have you tutored before? How long, and what was your approach when a student was stuck?"', [['Has experience, explains a method', 'q4'], ['No experience but strong and eager', 'q4'], ['No clear method', 'q4']], { tip: 'Note the answer word for word. No experience is okay if they are sharp and professional. We train the method.' }),
       q4: n('ask', 'Q4. "Do you have an iPad or digital writing device with a stylus? Tutoring is online and you need to write out problems live."', [['Yes, iPad and stylus', 'q5'], ['Tablet or touchscreen laptop', 'q5'], ['No', 'noipad']], { warn: 'No digital writing device = cannot tutor math or science here.' }),
@@ -529,7 +553,7 @@ var CSM_PLAYBOOK = (function () {
       intro: n('say', 'Intro video: "When we start a group chat for your first student, you will send a short intro video. Say your name, school, major, that you are part of the AP STEM department at Northstar, that you are super excited to work with them, and that you will paste your availability below so you can get scheduled. That is it. Eye level camera, good lighting, smile, high energy."', [['Continue', 'hire']]),
       hire: n('ask', 'Decision time. Does this tutor meet ALL criteria: read the guide, has iPad, confident commitment through AP season, availability that works, professional on camera?', [['Yes, all clear', 'hire-yes'], ['No or unsure', 'end-no']], { tip: 'If you are unsure, do not hire. Tell Sahib and let him decide. It is easier to say no now than to replace a tutor at hour 15.' }),
       'hire-yes': n('say', '"Great. Welcome to the team, we are excited to work with you. Within a few minutes you will get an email with your platform access and your access key. There will not be students in it until I assign them. Please re-watch the platform walkthrough video."', [['Go to the hire steps', 'steps']]),
-      steps: n('do', 'Do now, in this order: 1) Add them in the Tutor Hiring tab and create the tutor profile with their rate, subjects and AP scores (Sahib approves the rate). 2) Send the welcome email with the Tutor Hub link, portal link and their login code in ONE email. 3) Confirm they got it and can log in. 4) Check you have their WhatsApp number and send them a first text. 5) Tell Sahib they are hired.', [['Done', 'assign-link']], { warn: 'The welcome email is one email with the Tutor Hub link, the portal link and the tutor login code together. Not separate follow ups.' }),
+      steps: n('do', 'Do now, in this order: 1) Add them in the Tutor Hiring tab with their rate, subjects and AP scores. 2) Put the hire prompt in the Northstar Claude chat: "New hire. Name: ___. Email: ___. Pay: $__/hr". Claude creates the tutor profile and login code and sends the welcome email with the Tutor Hub link, portal link and login code together in ONE email. 3) Confirm they got it and can log in. 4) Check you have their WhatsApp number and send them a first text. 5) Tell Sahib they are hired.', [['Done', 'assign-link']], { warn: 'The welcome email is one email with the Tutor Hub link, the portal link and the tutor login code together. Not separate follow ups.' }),
       'assign-link': n('link', 'Open: Step 5: Assign their first student', [], { flow: 'tutor-assign' }),
       'end-no': n('say', '"Thank you for your time. Based on what we discussed, we are not going to move forward right now. We appreciate it and we will keep your info on file."', [['Done', 'end-pass']]),
       'end-hold': n('end', 'On hold for Sahib.', [], { log: 'Tell Sahib the applicant name, the pay ask in their words, and that you promised an answer today.' }),
@@ -755,10 +779,10 @@ var CSM_PLAYBOOK = (function () {
     start: 'what',
     nodes: {
       what: n('ask', 'What is the situation?', [['A tutor asked for a raise', 'ask'], ['A tutor is excelling and you want to reward them', 'reward'], ['A tutor is reliable and still at the starting rate', 'bump']]),
-      ask: n('say', '"Thank you for asking, I appreciate you being direct. Raises and bonuses are tied to reliability and student results. Let me look at how your students are doing and take it to Sahib. I will come back to you by [date]."', [['Continue', 'notes']], { warn: 'Never promise a raise. Pay is Sahib\'s decision.' }),
-      notes: n('do', 'Prepare for Sahib: how long they have been with us, reliability (late, missed, logging), family and student feedback, and student results (before and after scores). Send it to him in a short note.', [['Done', 'end']]),
+      ask: n('say', '"Thank you for asking, I appreciate you being direct. Raises follow reliability and student results. Let me look at how your students are doing and I will come back to you by [date]."', [['Continue', 'notes']], { warn: 'Do not promise a number before you check. You can use the pay ladder yourself ($23, then $25). Above $25 or a bonus goes to Sahib.' }),
+      notes: n('do', 'Check: how long they have been with us, reliability (late, missed, logging), family and student feedback, and student results (before and after scores). Reliable and under $25? You can raise them yourself: $23, then $25. Above $25 or a bonus: send Sahib a short note with the evidence.', [['Done', 'end']]),
       reward: n('do', 'Tell Sahib with the specifics: the tutor, the student result, the quote from the family if you have one. Thank the tutor personally and specifically.', [['Done', 'end']]),
-      bump: n('do', 'Starting rate goes to about $25 after the tutor shows professionalism and reliability, fast replies, and good mannerisms with families. Recommend the bump to Sahib with your notes. Bonuses and raises after that follow student success, like a score going from a C to an A.', [['Done', 'end']]),
+      bump: n('do', 'Starting rate goes to $25 after the tutor shows professionalism and reliability, fast replies, and good mannerisms with families. You can make this raise yourself, then tell Sahib so payroll is right. Bonuses and anything above $25 follow student success, like a score going from a C to an A, and go to Sahib with your notes.', [['Done', 'end']]),
       end: n('end', 'Passed to Sahib.', [], { log: 'Record the tutor, why, the evidence, and the date you told Sahib.' })
     }
   };

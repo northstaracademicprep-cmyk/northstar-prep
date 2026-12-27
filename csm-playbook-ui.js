@@ -1,5 +1,5 @@
 /* CSM Playbook UI. Renders CSM_PLAYBOOK (csm-playbook-data.js) inside the portal admin body. */
-var _pb = { view: 'home', mod: null, flow: null, node: null, trail: [], q: '', drill: 0, reveal: false };
+var _pb = { view: 'home', mod: null, flow: null, node: null, trail: [], q: '', drill: 0, reveal: false, tree: false };
 function _pbE(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 function _pbT(s) { return _pbE(s).replace(/\[([^\]]{1,40})\]/g, '<span style="background:#fef3c7;color:#92400e;border-radius:4px;padding:0 .25rem;font-weight:600">[$1]</span>'); }
 var _pbNavy = '#0f2044', _pbGold = '#c9a227';
@@ -55,12 +55,49 @@ function _pbModule() {
   var m = CSM_PLAYBOOK.modules.filter(function (x) { return x.id === _pb.mod; })[0];
   return '<div style="font-size:1.2rem;font-weight:800;color:' + _pbNavy + ';margin-bottom:.8rem">' + m.icon + ' ' + _pbE(m.title) + '</div>' + m.flows.map(_pbFlowCard).join('');
 }
-function pbOpen(id) { var f = CSM_PLAYBOOK.flows[id]; pbGo('flow', { flow: id, node: f.start, trail: [] }); }
+function pbOpen(id) { var f = CSM_PLAYBOOK.flows[id]; pbGo('flow', { flow: id, node: f.start, trail: [], tree: false }); }
+function pbTree(on) { _pb.tree = !!on; _pbRender(); window.scrollTo && window.scrollTo(0, 0); }
+function pbJump(nodeId) { _pb.tree = false; _pb.trail = []; _pb.node = nodeId; _pbRender(); window.scrollTo && window.scrollTo(0, 0); }
 function pbStep(nodeId) { _pb.trail.push(_pb.node); _pb.node = nodeId; _pbRender(); window.scrollTo && window.scrollTo(0, 0); }
 function pbBack() { if (_pb.trail.length) { _pb.node = _pb.trail.pop(); _pbRender(); } }
 function pbRestart() { pbOpen(_pb.flow); }
 
+var _pbKinds = { say: ['SAY', '#065f46', '#ecfdf5'], ask: ['ASK', '#1e40af', '#eff6ff'], 'do': ['DO', '#92400e', '#fffbeb'], end: ['DONE', '#334155', '#f1f5f9'], link: ['GO TO', '#6b21a8', '#faf5ff'] };
+function _pbTreeBox(id, nd, seen) {
+  var k = _pbKinds[nd.t] || _pbKinds['do'], txt = String(nd.s || ''), cut = txt.length > 110 ? txt.slice(0, 107) + '...' : txt;
+  if (nd.t === 'link') cut = 'Open playbook: ' + (CSM_PLAYBOOK.flows[nd.flow] ? CSM_PLAYBOOK.flows[nd.flow].title : nd.flow);
+  var h = '<div onclick="' + (nd.t === 'link' ? 'pbOpen(\'' + nd.flow + '\')' : 'pbJump(\'' + id + '\')') + '" style="cursor:pointer;background:' + k[2] + ';border:1.5px solid ' + k[1] + ';border-radius:' + (nd.t === 'ask' ? '999px' : '10px') + ';padding:.5rem .8rem;max-width:520px">';
+  h += '<span style="font-size:.65rem;font-weight:800;letter-spacing:.08em;color:' + k[1] + '">' + k[0] + (seen ? ' (see above)' : '') + '</span>';
+  if (!seen) h += '<div style="font-size:.85rem;line-height:1.4;color:#0f172a;margin-top:.15rem">' + _pbT(cut) + '</div>';
+  return h + '</div>';
+}
+function _pbTreeRec(f, id, seen, depth) {
+  var nd = f.nodes[id];
+  if (!nd) return '';
+  var again = !!seen[id];
+  seen[id] = true;
+  var h = _pbTreeBox(id, nd, again);
+  var go = again ? [] : (nd.go || []);
+  if (nd.t === 'link') go = [];
+  if (go.length && depth < 40) {
+    h += '<div style="margin-left:1rem;padding-left:.9rem;border-left:2px solid ' + _pbGold + '">';
+    go.forEach(function (g) {
+      h += '<div style="margin:.55rem 0 .2rem"><span style="display:inline-block;background:#fff;border:1.5px solid ' + _pbGold + ';color:#7a5c00;border-radius:6px;padding:.1rem .5rem;font-size:.75rem;font-weight:700;margin-bottom:.3rem">' + _pbE(g[0]) + '</span>' + _pbTreeRec(f, g[1], seen, depth + 1) + '</div>';
+    });
+    h += '</div>';
+  }
+  return h;
+}
+function _pbTreeView() {
+  var f = CSM_PLAYBOOK.flows[_pb.flow];
+  var h = '<div style="color:#64748b;font-size:.8rem;margin-bottom:.3rem">' + _pbE(f.title) + ' &middot; full tree</div>';
+  h += '<div style="color:#475569;font-size:.85rem;margin-bottom:.8rem">Every path in this playbook. Gold tags are the answers that lead to the next box. Tap a box to open that step with the full script.</div>';
+  h += '<div style="overflow-x:auto;padding-bottom:.5rem">' + _pbTreeRec(f, f.start, {}, 0) + '</div>';
+  h += '<div style="display:flex;gap:.5rem;margin-top:1rem"><button style="' + _pbBtn + '" onclick="pbTree(false)">Back to step by step</button></div>';
+  return h;
+}
 function _pbFlow() {
+  if (_pb.tree) return _pbTreeView();
   var f = CSM_PLAYBOOK.flows[_pb.flow], nd = f.nodes[_pb.node], h = '';
   var kinds = { say: ['SAY THIS', '#065f46', '#ecfdf5'], ask: ['ASK', '#1e40af', '#eff6ff'], 'do': ['DO THIS', '#92400e', '#fffbeb'], end: ['DONE', '#334155', '#f1f5f9'], link: ['GO TO', '#6b21a8', '#faf5ff'] };
   var k = kinds[nd.t] || kinds['do'];
@@ -74,7 +111,7 @@ function _pbFlow() {
     h += '<button style="' + _pbBtn + ';margin-top:.8rem" onclick="pbGo(\'home\',{q:\'\'})">Back to home</button>';
   }
   (nd.go || []).forEach(function (g) { h += '<button style="' + _pbOpt + '" onclick="pbStep(\'' + g[1] + '\')">' + _pbE(g[0]) + '</button>'; });
-  h += '<div style="display:flex;gap:.5rem;margin-top:1rem"><button style="' + _pbGhost + '" onclick="pbBack()"' + (_pb.trail.length ? '' : ' disabled') + '>Back</button><button style="' + _pbGhost + '" onclick="pbRestart()">Start over</button></div>';
+  h += '<div style="display:flex;gap:.5rem;margin-top:1rem"><button style="' + _pbGhost + '" onclick="pbBack()"' + (_pb.trail.length ? '' : ' disabled') + '>Back</button><button style="' + _pbGhost + '" onclick="pbRestart()">Start over</button><button style="' + _pbGhost + '" onclick="pbTree(true)">Tree view</button></div>';
   return h;
 }
 
